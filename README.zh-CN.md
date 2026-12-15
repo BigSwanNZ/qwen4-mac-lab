@@ -1,0 +1,38 @@
+# Qwen4 Mac Lab
+
+[实测数据](docs/results.md) · [技术路线](ROADMAP.md) · [任务进度](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones) · [English](README.md)
+
+项目研究 Apple 芯片上的 Qwen4 单请求推理。目标是在保持权重、采样方式和主模型验证逻辑不变的条件下，缩短用户等到完整正确答案的时间。
+
+**当前建议保留固定草稿深度 3。** 在一台有其他计算任务的 M3 Ultra 上，自适应策略与基线的 71 对贪心输出都一致，其中含重复题。两轮固定长度实验的配对提速中位数分别为 +0.94% 和 −3.85%。30 道短题两边都答对 23 道。样本一致无法保证所有任务质量不变。
+
+## 先复算，再跑模型
+
+使用 macOS 或 Linux 上的 Python 3.11 及以上版本，以下命令无需安装模型。
+
+```sh
+git clone https://github.com/BigSwanNZ/qwen4-mac-lab.git
+cd qwen4-mac-lab
+python3 -B -m unittest discover -s tests -v
+python3 -B verify_snapshot.py
+python3 -B profile_report.py evidence/verifier-trace.ndjson
+```
+
+在 Mac 上实测需自行准备 oMLX 0.8.5 和指定的 Qwen4-35B-A3B-oQ6e-mtp 权重。每个方案各加载一份模型，双进程可能需要超过 100 GiB 可用统一内存。请先核查本机模型代码，允许后分词器和模板可以执行 Python。临时目录无法阻止不可信代码访问本机资源。
+
+```sh
+mkdir -p runs
+python3 -B benchmark.py --allow-model-code --suite held --variants au --policy fast-start > runs/held.jsonl
+python3 -B compare.py runs/held.jsonl
+```
+
+参数和其他测试套件见[运行说明](README.md)。[本机队列](docs/nightly.md)依次筛选八种策略，入围后核对短题、完整回答和长文检索，最后再复测速度。队列不会自动部署或上传结果。
+
+## 研究重点
+
+- 短输入优先拆解混合专家网络的调度、读取和加权合并。
+- 长输入单独测量首字等待、稀疏注意力选取与读取开销，控制提示词内容差异。
+- 分开评估引擎版本与调度器效果。完整答案、重复采样和独立机器复核均有通过要求。
+- 4 位 KV 缓存实验有数值损失，仅作为独立对照，未接入模型推理。
+
+原创代码和文档使用 [Apache-2.0](LICENSE) 许可。仓库不分发模型权重、第三方引擎或私人聊天记录。

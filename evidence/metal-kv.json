@@ -1,0 +1,248 @@
+{
+  "device": "Apple M3 Ultra",
+  "mlx": "0.32.5",
+  "checks": [
+    {
+      "case": "one",
+      "n": 1,
+      "abs_max": 0.0,
+      "fused_abs_max": 0.0,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 512
+    },
+    {
+      "case": "tail",
+      "n": 65,
+      "abs_max": 2.2819785544525573e-07,
+      "fused_abs_max": 2.9426274966715127e-07,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 33280
+    },
+    {
+      "case": "random",
+      "n": 257,
+      "abs_max": 1.1033434177409873e-07,
+      "fused_abs_max": 1.2210129618495102e-07,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 131584
+    },
+    {
+      "case": "zeros",
+      "n": 7,
+      "abs_max": 0.0,
+      "fused_abs_max": 0.0,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 3584
+    },
+    {
+      "case": "outliers",
+      "n": 33,
+      "abs_max": 1.8322390147318401e-06,
+      "fused_abs_max": 3.0409024915911687e-06,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 16896
+    },
+    {
+      "case": "short",
+      "n": 31,
+      "abs_max": 3.4553106575963e-07,
+      "fused_abs_max": 2.622524619688704e-07,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 15872
+    },
+    {
+      "case": "halfway",
+      "n": 3,
+      "abs_max": 9.536743181826068e-07,
+      "fused_abs_max": 9.536743181826068e-07,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 1536
+    },
+    {
+      "case": "boundary",
+      "n": 128,
+      "abs_max": 1.9991131949836927e-07,
+      "fused_abs_max": 2.4675623433445537e-07,
+      "k_code_diff": 0,
+      "v_code_diff": 0,
+      "channels_per_tensor": 65536
+    }
+  ],
+  "results": [
+    {
+      "n": 1,
+      "bf16_bytes": 2048,
+      "packed_bytes": 560,
+      "timings": {
+        "native": {
+          "ms": 0.2196455,
+          "p10": 0.1981625,
+          "p90": 0.2725088,
+          "count": 24
+        },
+        "separate": {
+          "ms": 0.2369795,
+          "p10": 0.2171296,
+          "p90": 0.3412581,
+          "count": 24
+        },
+        "fused": {
+          "ms": 0.2539585,
+          "p10": 0.24006260000000001,
+          "p90": 0.29039170000000003,
+          "count": 24
+        },
+        "encode": {
+          "ms": 0.2346045,
+          "p10": 0.2067128,
+          "p90": 0.2924291,
+          "count": 12
+        }
+      },
+      "quality": {
+        "separate": {
+          "relative_l2": 0.10133623622035376,
+          "cosine": 0.9948929169044187
+        },
+        "fused": {
+          "relative_l2": 0.10133623622035376,
+          "cosine": 0.9948929169044187
+        }
+      },
+      "fused_vs_native": 1.1562199088986571
+    },
+    {
+      "n": 129,
+      "bf16_bytes": 264192,
+      "packed_bytes": 72240,
+      "timings": {
+        "native": {
+          "ms": 0.228167,
+          "p10": 0.2188912,
+          "p90": 0.2598998,
+          "count": 24
+        },
+        "separate": {
+          "ms": 0.2857705,
+          "p10": 0.2713287,
+          "p90": 0.3110831,
+          "count": 24
+        },
+        "fused": {
+          "ms": 0.3758545,
+          "p10": 0.35854569999999997,
+          "p90": 0.4291419,
+          "count": 24
+        },
+        "encode": {
+          "ms": 0.230354,
+          "p10": 0.2194417,
+          "p90": 0.25227499999999997,
+          "count": 12
+        }
+      },
+      "quality": {
+        "separate": {
+          "relative_l2": 0.13681608614587662,
+          "cosine": 0.9906631808310283
+        },
+        "fused": {
+          "relative_l2": 0.13681609404807438,
+          "cosine": 0.9906631797502513
+        }
+      },
+      "fused_vs_native": 1.6472780901707957
+    },
+    {
+      "n": 4096,
+      "bf16_bytes": 8388608,
+      "packed_bytes": 2293760,
+      "timings": {
+        "native": {
+          "ms": 0.2471875,
+          "p10": 0.2383296,
+          "p90": 0.2718538,
+          "count": 24
+        },
+        "separate": {
+          "ms": 0.276021,
+          "p10": 0.2699161,
+          "p90": 0.2994792,
+          "count": 24
+        },
+        "fused": {
+          "ms": 0.36050000000000004,
+          "p10": 0.34773750000000003,
+          "p90": 0.3771715,
+          "count": 24
+        },
+        "encode": {
+          "ms": 0.2987085,
+          "p10": 0.2864119,
+          "p90": 0.43981640000000005,
+          "count": 12
+        }
+      },
+      "quality": {
+        "separate": {
+          "relative_l2": 0.13796693090219692,
+          "cosine": 0.9905387393842899
+        },
+        "fused": {
+          "relative_l2": 0.13796770027886837,
+          "cosine": 0.9905386368276751
+        }
+      },
+      "fused_vs_native": 1.4584070796460178
+    },
+    {
+      "n": 131072,
+      "bf16_bytes": 268435456,
+      "packed_bytes": 73400320,
+      "timings": {
+        "native": {
+          "ms": 0.7990835000000001,
+          "p10": 0.7582457,
+          "p90": 0.9157875,
+          "count": 24
+        },
+        "separate": {
+          "ms": 0.9045415,
+          "p10": 0.8703874,
+          "p90": 0.9844545,
+          "count": 24
+        },
+        "fused": {
+          "ms": 0.8607290000000001,
+          "p10": 0.8418625,
+          "p90": 0.914533,
+          "count": 24
+        },
+        "encode": {
+          "ms": 2.95275,
+          "p10": 2.8749006,
+          "p90": 3.0201168999999997,
+          "count": 12
+        }
+      },
+      "quality": {
+        "separate": {
+          "relative_l2": 0.13064342812955718,
+          "cosine": 0.9914684204429213
+        },
+        "fused": {
+          "relative_l2": 0.1306441252223662,
+          "cosine": 0.9914683257217768
+        }
+      },
+      "fused_vs_native": 1.0771452545322235
+    }
+  ]
+}
