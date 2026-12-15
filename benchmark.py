@@ -260,16 +260,18 @@ def launch(k, children):
 def run(suite, ks):
     if suite == "profile":
         flag = P("x/measure")
+        traces = P("x/measured.jsonl")
+        trials = []
         try:
             for index, q in enumerate([jobs[0], jobs[1], jobs[2], longjob(390)]):
                 flag.write_text("ablate" if index in (0, 3) else "phase")
                 record(suite, one("x", q, 160 if index == 3 else 256, 0, index != 2))
                 if not flag.is_file():
                     raise RuntimeError("Profile capture failed")
-            trials = [
-                json.loads(line)
-                for line in P("x/measured.jsonl").read_text().splitlines()
-            ]
+                rows = traces.read_text().splitlines()[len(trials) :]
+                if not rows:
+                    raise RuntimeError("Missing profile records")
+                trials.extend(dict(case=q[0], **json.loads(line)) for line in rows)
             replays = [v for trial in trials for v in trial.get("replay", [])]
             if not replays or not all(item[2] for item in replays):
                 raise ValueError("Empty replay or changed verifier output")

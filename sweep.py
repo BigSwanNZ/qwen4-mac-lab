@@ -1,4 +1,4 @@
-"""Run one bounded step of a local, non-deploying Qwen4 experiment series."""
+"""Run a bounded batch of a local, non-deploying Qwen4 experiment series."""
 
 import argparse
 import datetime
@@ -13,6 +13,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
+from statistics import median
 import tempfile
 
 from benchmark import USER, model, INDEX
@@ -90,6 +92,21 @@ def fingerprint(model_dir, runtime):
     return digest.hexdigest()
 
 
+def gpu_utilization():
+    """Return the highest device percentage, or None if the driver omits it."""
+    report = subprocess.run(
+        ["/usr/sbin/ioreg", "-r", "-c", "AGXAccelerator", "-d", "1", "-w", "0"],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    return max(
+        (int(x) for x in re.findall(r'"Device Utilization %"=(\d+)', report.stdout)),
+        default=None,
+    )
+
+
 def guard():
     if shutil.disk_usage(tempfile.gettempdir()).free < 12 * 2**30:
         return "disk"
@@ -107,6 +124,14 @@ def guard():
             return "memory"
         if os.getloadavg()[0] > (os.cpu_count() or 1) * 0.85:
             return "cpu"
+        loads = []
+        for _ in range(3):
+            time.sleep(1)
+            value = gpu_utilization()
+            if value is not None:
+                loads.append(value)
+        if loads and median(loads) >= 35:
+            return "gpu"
     return ""
 
 
@@ -229,6 +254,20 @@ def step(args):
     print(state["last"])
     if error:
         raise error
+    return bool(reason)
+
+
+def run_batch(args):
+    start = time.monotonic()
+    for i in range(args.steps):
+        if i:
+            if time.monotonic() - start > 1800:
+                break
+            if args.night_batch and not 2 <= datetime.datetime.now().hour < 5:
+                break
+            time.sleep(3)
+        if step(args):
+            break
     return 0
 
 
@@ -241,6 +280,19 @@ def main():
         "--plan", action="store_true", help="Print next job without inference"
     )
     p.add_argument("--allow-model-code", action="store_true")
+    p.add_argument(
+        "--steps",
+        type=int,
+        choices=range(1, 9),
+        default=1,
+        help="Maximum sequential trials (default 1)",
+    )
+    p.add_argument(
+        "--night-batch",
+        action="store_true",
+        help="Allow additional trials only between 02:00 and 05:00 local time",
+    )
+
     args = p.parse_args()
     if args.plan:
         return step(args)
@@ -255,7 +307,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     with (args.state_dir / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return step(args)
+        return run_batch(args)
 
 
 if __name__ == "__main__":
