@@ -1,0 +1,481 @@
+"""Isolated Qwen4 inference trials. See README.md for prerequisites."""
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+import urllib.error
+import zipfile
+import signal
+import tempfile
+import contextlib
+import re
+from schedule_qwen4 import POLICIES
+
+from cases import COMPLETE, OPEN, quality_cases, verify, longjob, document
+
+BASE = pathlib.Path(__file__).resolve().parent
+P = pathlib.Path
+ROOT = P.cwd()
+USER = P.home() / ".omlx"
+MODEL_DIR = None
+RUNTIME = None
+POLICY = "balanced"
+WHEEL = "https://github.com/jundot/omlx/releases/download/v0.8.6rc2/omlx-0.8.6rc2-cp311-cp311-macosx_15_0_universal2.whl"
+SHA = "0bea4d8917951a93eee5147b1b8175bfa2dcd62f4e61bab54ae9c6ef294534be"
+INDEX = "a4e5e4ea2be48c9bfa66d300d2a0128f8f5ca407557c06c17fabec6f15167e50"
+model = "Qwen4-35B-A3B-oQ6e-mtp"
+net = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def ask(k, text, limit=256, think=True, greedy=True, extra=None):
+    port = pathlib.Path(k, "port").read_text().strip()
+    data = dict(
+        model=model,
+        messages=[dict(role="user", content=text)],
+        max_tokens=limit,
+        stream=False,
+        chat_template_kwargs={"enable_thinking": think},
+        enable_thinking=think,
+    )
+    if greedy:
+        data.update(temperature=0, top_p=1, top_k=0)
+    else:
+        data.update(temperature=1.0, top_p=0.95, top_k=20)
+    if extra:
+        data.update(extra)
+    req = urllib.request.Request(
+        "http://127.0.0.1:" + port + "/v1/chat/completions",
+        data=json.dumps(data).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    start = time.perf_counter()
+    try:
+        with net.open(req, timeout=260) as f:
+            reply = json.load(f)
+    except urllib.error.HTTPError as err:
+        raise RuntimeError(f"Inference failed with HTTP {err.code}") from err
+    return dict(
+        wall=time.perf_counter() - start, usage=reply["usage"], **reply["choices"][0]
+    )
+
+
+jobs = [
+    (
+        "zh",
+        "给工程师写一份技术说明，解释如何为离线巡检应用设计可验证的数据同步，至少1000字。包括冲突、去重、权限和恢复，用自然的中文展开，少用套话。",
+        False,
+    ),
+    (
+        "py",
+        "Write a complete Python 3 implementation of a sorted interval index with insert, range query, merge, deletion, and at least 10 unittest cases. Return only code.",
+        False,
+    ),
+    (
+        "plan",
+        "一个装配厂有两条生产线，切换产品需4小时，订单交付日期不一，物料可能延迟。设计一个不依赖大规模求解器的排程方案，逐步讲解具体算法、异常处理和测试。请至少写1200字。",
+        True,
+    ),
+    (
+        "reason",
+        "一个仓库按批次购入钢件，5次到货的数量依次是125、86、109、75、210，单价分别是31.2、30.8、33、28.7和35。每次到货后依次领用55、93、80、60、133件。分别按先进先出和移动加权平均计算期末库存成本，给出差额和逐步核算过程，中间不舍入。",
+        True,
+    ),
+]
+
+
+def one(k, task, n, rep, greedy=True):
+    name, prompt, think = task[:3]
+    log = pathlib.Path(k, "run.log")
+    offset = log.stat().st_size
+    r = ask(k, prompt, n, think, greedy, task[3] if len(task) > 3 else None)
+    with log.open("rb") as f:
+        f.seek(offset)
+        s = f.read().decode(errors="replace")
+    mtp = next(
+        (
+            line.split(" - INFO - ")[-1]
+            for line in s.splitlines()
+            if "tok/cycle=" in line
+        ),
+        "",
+    )
+    if k in "ui" and "Q4_LAB_SCHEDULER_ACTIVE=" + POLICY not in s:
+        raise RuntimeError("Scheduler did not run on this request")
+    u = r["usage"]
+    msg = r["message"]
+    y = dict(
+        k=k,
+        name=name,
+        n=n,
+        rep=rep,
+        greedy=greedy,
+        think=think,
+        t=u["generation_tokens_per_second"],
+        p=u["prompt_tokens"],
+        g=u["completion_tokens"],
+        rea=u.get("completion_tokens_details", {}).get("reasoning_tokens", 0),
+        ttft=u["time_to_first_token"],
+        wall=r["wall"],
+        finish=r["finish_reason"],
+        cycles=int(m.group(1)) if (m := re.search(r"cycles=(\d+)", mtp)) else None,
+        policy=POLICY if k in "ui" else None,
+        case_sha256=hashlib.sha256(
+            json.dumps(task, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest(),
+        checkpoint_index=INDEX,
+        cached=u.get("prompt_tokens_details", {}).get("cached_tokens", 0),
+        msg=msg,
+    )
+    return y
+
+
+def record(suite, row):
+    msg = row.pop("msg", {})
+    for tool in msg.get("tool_calls") or []:
+        tool.pop("id", None)
+    row["comparable_sha256"] = hashlib.sha256(
+        json.dumps(msg, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+    print(
+        json.dumps(dict(suite=suite, **row), ensure_ascii=False, allow_nan=False),
+        flush=True,
+    )
+
+
+def worker(k):
+    if k in "efi":
+        sys.path.insert(0, str(P.cwd().parent / "rc"))
+    import omlx
+    from omlx.cli import main
+
+    if omlx.__version__ != ("0.8.6rc2" if k in "efi" else "0.8.5"):
+        raise ValueError("Unexpected oMLX version")
+    if k in "iu":
+        import schedule_qwen4
+
+        schedule_qwen4.install(os.environ["Q4_POLICY"])
+    if k == "x":
+        import timing
+
+        assert timing.bg._run_verify_cycle_chain is timing.observe
+    main()
+
+
+def launch(k, children):
+    root = ROOT / k
+    root.mkdir()
+    (root / "models").mkdir()
+    (root / "models" / model).symlink_to(MODEL_DIR, target_is_directory=True)
+    dep = {"a": 3, "b": 2, "c": 1, "d": None, "e": 3, "f": 2, "u": 3, "i": 3, "x": 3}[k]
+    cfg = dict(
+        max_context_window=131072,
+        temperature=1.0,
+        top_p=0.95,
+        top_k=20,
+        enable_thinking=True,
+        preserve_thinking=True,
+        mtp_enabled=True,
+        trust_remote_code=True,
+        repetition_penalty=1.0,
+    )
+    if dep:
+        cfg["mtp_fixed_depth"] = dep
+    else:
+        cfg["mtp_adaptive_max_depth"] = 3
+    (root / "model_settings.json").write_text(
+        json.dumps({"version": 3, "models": {model: cfg}})
+    )
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = str(sock.getsockname()[1])
+    (root / "port").write_text(port)
+    env = {
+        **{
+            k: os.environ[k]
+            for k in (
+                "PATH",
+                "LANG",
+                "LC_ALL",
+                "USER",
+                "LOGNAME",
+                "__CF_USER_TEXT_ENCODING",
+            )
+            if k in os.environ
+        },
+        "Q4_POLICY": POLICY,
+        "HOME": str(root),
+        "TMPDIR": str(root),
+        "TMP": str(root),
+        "TEMP": str(root),
+        "XDG_CACHE_HOME": str(root / "cache"),
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "Q4_TEMP_WORKER": k,
+        "HF_HOME": str(root / "hf"),
+    }
+    args = [
+        RUNTIME,
+        BASE / "benchmark.py",
+        "serve",
+        "--base-path",
+        root,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        port,
+        "--model-dir",
+        root / "models",
+        "--no-cache",
+        "--headless",
+    ]
+    with (root / "run.log").open("wb") as log:
+        proc = subprocess.Popen(
+            args, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT
+        )
+    children.append(proc)
+    for _ in range(300):
+        if proc.poll() is not None:
+            raise RuntimeError((root / "run.log").read_text()[-900:])
+        try:
+            with net.open("http://127.0.0.1:" + port + "/health", timeout=0.5) as resp:
+                if json.load(resp).get("pid") == proc.pid:
+                    break
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.2)
+    else:
+        raise RuntimeError("No local worker health signal")
+    for g in (False, True):
+        ask(k, "写一篇关于高层建筑材料追踪的文章，要求不少于1200字。", 90, True, g)
+
+
+def run(suite, ks):
+    if suite == "profile":
+        flag = P("x/measure")
+        try:
+            for index, q in enumerate([jobs[0], jobs[1], jobs[2], longjob(390)]):
+                flag.write_text("ablate" if index in (0, 3) else "phase")
+                record(suite, one("x", q, 160 if index == 3 else 256, 0, index != 2))
+                if not flag.is_file():
+                    raise RuntimeError("Profile capture failed")
+            trials = [
+                json.loads(line)
+                for line in P("x/measured.jsonl").read_text().splitlines()
+            ]
+            replays = [v for trial in trials for v in trial.get("replay", [])]
+            if not replays or not all(item[2] for item in replays):
+                raise ValueError("Empty replay or changed verifier output")
+            for trial in trials:
+                print(json.dumps({"suite": "trace", **trial}))
+        finally:
+            flag.unlink(missing_ok=True)
+        return
+    orders = ["aeiu", "eiau", "iuae", "ieua", "euai", "auie"]
+
+    def order(base):
+        return "".join(k for k in base if k in ks) + "".join(
+            k for k in ks if k not in base
+        )
+
+    if suite in ["quality", "daily"]:
+        for j, (q, answer) in enumerate(quality_cases()):
+            daily = suite == "daily"
+            if daily and j % 6 >= 3:
+                continue
+            if daily:
+                q = (*q[:2], True, *q[3:])
+            for k in order(orders[((j // 6 * 3 + j % 6) if daily else j) % 6]):
+                y = one(k, q, 1024 if daily else 128, 0, not daily)
+                y["ok"] = verify(y["msg"], y["name"], answer) and y["finish"] in [
+                    "stop",
+                    "tool_calls",
+                ]
+                record(suite, y)
+    elif suite == "complete":
+        for j, q in enumerate(COMPLETE):
+            for k in order(orders[j]):
+                record(suite, one(k, q, 2048, 0))
+    elif suite == "recheck":
+        for rep, seq in enumerate(orders):
+            for k in order(seq):
+                record(suite, one(k, OPEN[6], 256, rep))
+    elif suite == "context":
+        for rep, seq in enumerate(["aeiu", "iuea", "euai"]):
+            for k in order(seq):
+                y = one(k, longjob(390), 256, rep)
+                y["ok"] = all(
+                    document(390)[i - 1] in y["msg"]["content"] for i in (17, 195, 381)
+                )
+                record(suite, y)
+    elif suite == "screen":
+        for greedy, indices in [(True, range(4)), (False, [2, 3])]:
+            for i in indices:
+                seq = order(["abdc", "bdca", "dcab", "cabd"][i])
+                for rep, seq2 in enumerate([seq, seq[::-1]]):
+                    for k in seq2:
+                        record(suite, one(k, jobs[i], 256, rep, greedy))
+    elif suite == "smoke":
+        for k in ks:
+            record(suite, one(k, jobs[0], 96, 0))
+    else:
+        for j, q in enumerate(OPEN):
+            if suite == "sample":
+                for k in order(orders[j % 6]):
+                    record(suite, one(k, (*q[:2], True), 384, 0, False))
+            else:
+                seq = order(["aeiu", "euai", "iuae", "uiae"][j % 4])
+                for rep, seq2 in enumerate([seq, seq[::-1]]):
+                    for k in seq2:
+                        record(suite, one(k, q, 256, rep))
+
+
+def benchmark():
+    global ROOT, MODEL_DIR, RUNTIME, POLICY
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--suite",
+        choices=[
+            "complete",
+            "recheck",
+            "smoke",
+            "held",
+            "quality",
+            "daily",
+            "sample",
+            "context",
+            "profile",
+            "screen",
+        ],
+        default="smoke",
+    )
+    parser.add_argument(
+        "--variants",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2",
+    )
+    parser.add_argument(
+        "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
+    )
+    parser.add_argument(
+        "--model-dir", type=P, default=USER / "models" / "mlx-community" / model
+    )
+    parser.add_argument(
+        "--python",
+        type=P,
+        default=USER / "bin" / "omlx-cluster-python",
+        help="Python executable with MLX and oMLX",
+    )
+    parser.add_argument(
+        "--allow-model-code",
+        action="store_true",
+        help="Allow the trusted model's local Python tokenizer and chat renderer",
+    )
+    parser.add_argument(
+        "--download-rc",
+        action="store_true",
+        help="Fetch the digest-pinned RC2 wheel for RC variants",
+    )
+    parser.add_argument("--policy", choices=tuple(POLICIES), default="balanced")
+    args = parser.parse_args()
+    if not args.allow_model_code:
+        parser.error(
+            "Review the checkpoint, then pass --allow-model-code to use its tokenizer"
+        )
+    RUNTIME = args.python.expanduser().absolute()
+    MODEL_DIR = args.model_dir.expanduser().resolve()
+    POLICY = args.policy
+    if not RUNTIME.is_file() or not os.access(RUNTIME, os.X_OK):
+        parser.error("Set --python to an executable oMLX runtime")
+    if args.wheel:
+        args.wheel = args.wheel.expanduser().resolve()
+    ks = args.variants or {
+        "profile": "x",
+        "screen": "abcd",
+        "smoke": "au",
+        "held": "au",
+    }.get(args.suite, "au")
+    if (
+        not ks
+        or len(set(ks)) != len(ks)
+        or len(ks) > 4
+        or set(ks) - set("abcdefiux")
+        or ("x" in ks) != (args.suite == "profile")
+        or ("x" in ks and ks != "x")
+    ):
+        parser.error("Invalid variant list")
+    if set(ks) & set("efi") and not (args.wheel or args.download_rc):
+        parser.error("RC2 requires --wheel PATH or --download-rc")
+    idx = MODEL_DIR / "model.safetensors.index.json"
+    if not idx.is_file():
+        parser.error(
+            "Set --model-dir to the directory containing model.safetensors.index.json"
+        )
+    if hashlib.sha256(idx.read_bytes()).hexdigest() != INDEX:
+        raise ValueError("Checkpoint index changed")
+    parts = set(json.loads(idx.read_text())["weight_map"].values())
+    if not parts or not all((MODEL_DIR / part).is_file() for part in parts):
+        parser.error("Missing local weight shards")
+    with tempfile.TemporaryDirectory(prefix="qwen4-lab-") as tmp:
+        ROOT = P(tmp)
+        with contextlib.chdir(ROOT):
+            execute(ks, args)
+
+
+def execute(ks, args):
+    if set(ks) & set("efi"):
+        whl = args.wheel or ROOT / "rc.whl"
+        if not args.wheel:
+            subprocess.run(
+                [
+                    "/usr/bin/curl",
+                    "-fLsS",
+                    "--max-time",
+                    "120",
+                    "--retry",
+                    "2",
+                    WHEEL,
+                    "-o",
+                    str(whl),
+                ],
+                check=True,
+            )
+        if hashlib.sha256(whl.read_bytes()).hexdigest() != SHA:
+            raise ValueError("Wheel digest mismatch")
+        with zipfile.ZipFile(whl) as z:
+            z.extractall(ROOT / "rc")
+    children = []
+    try:
+        for k in ks:
+            launch(k, children)
+        run(args.suite, ks)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+        for child in children:
+            try:
+                child.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+if __name__ == "__main__":
+    if os.environ.get("Q4_TEMP_WORKER") in tuple("abcdefiux") and sys.argv[1:2] == [
+        "serve"
+    ]:
+        worker(os.environ["Q4_TEMP_WORKER"])
+    else:
+
+        def stopped(signum, frame):
+            raise SystemExit(128 + signum)
+
+        signal.signal(signal.SIGTERM, stopped)
+        benchmark()

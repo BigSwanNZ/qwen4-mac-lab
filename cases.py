@@ -1,0 +1,195 @@
+"""Synthetic scenarios for the local Qwen4 speed trial. No private prompts."""
+
+import random
+
+OPEN = [
+    (
+        "检测",
+        "为生产主管写一份中文说明，讲清如何对照来料记录与检验报告追查一批不合格紧固件。给出两个容易误判的例子和纠正方法，至少一千字。",
+        False,
+    ),
+    (
+        "方案",
+        "用中文写一份技术备忘录，比较事件溯源和直接更新数据库两种架构，分析如何做版本回退、审计、迁移和验证。给第一次设计业务系统的人看，至少一千字。",
+        False,
+    ),
+    (
+        "Python",
+        "Write a Python module to read a CSV of part movements, reject malformed rows, and compute balances by SKU. Include at least eight unit tests and runnable examples. Output only code.",
+        False,
+    ),
+    (
+        "SQL",
+        "Produce complete PostgreSQL DDL, indexes, sample rows, and six queries for a bill of materials with versioning, effective dates, and cycle checks. Include a recursive CTE. Return SQL only.",
+        False,
+    ),
+    (
+        "推理",
+        "三台机器速度不同且必须轮流维护，如何在两周内生产四种订单？已知 A、B、C 每小时产量是 7、9、12，单台每天最多工作8小时，每连续工作三天需休息一天。订单量依次为500、400、380、550。给出可复核的排程或不可行性证明。",
+        True,
+    ),
+    (
+        "算法",
+        "设计一个算法从数百万条变更记录里找出形成循环依赖的最小变更集合。区分精确解和近似解，给出伪代码、复杂度与反例。",
+        True,
+    ),
+    (
+        "核算",
+        "某仓库初始有18件每件125元，依次入库40件单价127元、领用32件、入库20件单价132元、退回上次领用的6件、报废5件。按移动加权法逐步算出期末成本、数量与报废金额，退回按原领用成本，保留完整中间精度。",
+        True,
+    ),
+    (
+        "科学",
+        "为什么同一组测量数据有时用平均数、有时用中位数更有意义？设计一个可复现实验说明离群点、样本量和测量误差的影响，给出计算过程和适用边界。",
+        True,
+    ),
+]
+
+
+def document(rows):
+    r = random.Random(92837)
+    return [
+        f"仓位 {j:04d} 配件 {r.randrange(110000, 999999)} 状态已验收 批次 {r.randrange(110, 999)}。"
+        for j in range(1, rows + 1)
+    ]
+
+
+def longjob(rows):
+    data = document(rows)
+    return (
+        "context" + str(rows),
+        "以下是模拟的仓库验收单。\n"
+        + "\n".join(data)
+        + "\n先逐字抄写第0017、%04d、%04d号仓位的三行记录，然后用中文撰写至少一千字的入库、验收与追溯办法，不要编造其他仓位。"
+        % (rows // 2, rows - 9),
+        False,
+    )
+
+
+def quality_cases():
+    items = []
+    for j in range(6):
+        a, b, c = 18 + j, 34 + 2 * j, 9 + j
+        items.append(
+            (
+                (
+                    "余额" + str(j + 1),
+                    f"仓库原有{a}个支架，收到{b}个，领用{c}个，盘点时发现2个报废不计入可用库存。可用多少？只返回整数，不要单位和标点。",
+                    False,
+                ),
+                str(a + b - c - 2),
+            )
+        )
+    for j in range(6):
+        row = 23 + 11 * j
+        prompt = (
+            "按仓位从清单中查配件编号。只输出六位编号。\n"
+            + "\n".join(document(84))
+            + f"\n目标仓位 {row:04d}。"
+        )
+        items.append(
+            (("查表" + str(j + 1), prompt, False), document(84)[row - 1].split()[3])
+        )
+    for j in range(6):
+        code = "P-" + str(236 + 17 * j)
+        qty = 13 + 6 * j
+        prompt = f"只输出一个合法 JSON 对象，不要代码围栏，键为 sku 和 qty。货品 {code}，箱数 {qty}，批次 X{j + 5}。sku 用字符串，qty 用整数，忽略批次。"
+        items.append((("结构" + str(j + 1), prompt, False), {"sku": code, "qty": qty}))
+    for j in range(6):
+        part = "M-" + str(170 + 13 * j)
+        store = "B" + str(2 + 3 * j)
+        schema = {
+            "type": "function",
+            "function": {
+                "name": "query_stock",
+                "description": "Look up stock for one part in one warehouse.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "part": {"type": "string"},
+                        "warehouse": {"type": "string"},
+                    },
+                    "required": ["part", "warehouse"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+        prompt = f"请调用一次 query_stock 工具查询仓库 {store} 中零件 {part} 的库存。不要模拟调用，也不要输出说明。"
+        items.append(
+            (
+                (
+                    "工具" + str(j + 1),
+                    prompt,
+                    False,
+                    {"tools": [schema], "tool_choice": "auto"},
+                ),
+                {"part": part, "warehouse": store},
+            )
+        )
+    for j in range(6):
+        vals = [41 + 5 * j, 93 - 4 * j, 37 + j, 82 + 3 * j, 28 - 2 * j, 63 + j]
+        prompt = (
+            "对数组 "
+            + str(vals)
+            + " 做两步操作，保留偶数，再按降序排列。只输出合法 JSON 整数数组，不要代码围栏。"
+        )
+        items.append(
+            (
+                ("筛选" + str(j + 1), prompt, False),
+                sorted([x for x in vals if x % 2 == 0], reverse=True),
+            )
+        )
+    return items
+
+
+def verify(msg, name, answer):
+    import json
+
+    text = (msg.get("content") or "").strip()
+    try:
+        if name.startswith("工具"):
+            tools = msg.get("tool_calls") or []
+            if len(tools) != 1 or tools[0]["function"]["name"] != "query_stock":
+                return False
+            args = tools[0]["function"]["arguments"]
+            return (json.loads(args) if isinstance(args, str) else args) == answer
+        if isinstance(answer, str):
+            return text == answer
+        parsed = json.loads(text)
+        return json.dumps(parsed, sort_keys=True) == json.dumps(answer, sort_keys=True)
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
+COMPLETE = [
+    (
+        "现场纪要",
+        "请将以下内容整理成约180字的中文施工会议纪要，明确责任与未决事项，不要补事实。周四王工会复核5号图，李工负责盘点库存，目前缺12件。承运人未确认时间，现场要求周五前回复。",
+        True,
+    ),
+    (
+        "说明邮件",
+        "Write a short English email to the warehouse supervisor. We counted 257 brackets on Monday, records show 275, and 12 are in quarantine. Ask the supervisor to reconcile these numbers by Wednesday. Do not assume whether quarantine is included. Use at most 100 words.",
+        True,
+    ),
+    (
+        "代码实现",
+        "用 Python 实现函数 unique_keep_order(items)，输入为可哈希对象序列，按原顺序去重且不修改输入。给出3条能运行的 assert，最后用一句话说明复杂度。",
+        True,
+    ),
+    (
+        "材料用量",
+        "一批板材每张长2400毫米、宽1200毫米，一共38张。总面积是多少平方米？按总面积的8%另加备料，应再买几张整板？用三行展示计算。",
+        True,
+    ),
+    (
+        "审查意见",
+        "用中文列出三条最重要的数据校验规则，每条给一个例子。背景是采购订单含订单编号、物料编号、数量、单价与币种。回答控制在250字以内。",
+        True,
+    ),
+    (
+        "排期判断",
+        "任务甲需要两天，乙和丙都要在甲结束后开始，分别需要三天和五天，丁在两者结束后开始，需要一天。人手不限，同时开工无成本。求最短总工期和关键路径，写出简短理由。",
+        True,
+    ),
+]
