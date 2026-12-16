@@ -1,0 +1,98 @@
+[
+  {
+    "policy": "balanced",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": 0.507,
+    "faster": 10,
+    "baseline_seconds": 26.20787,
+    "candidate_seconds": 25.47096,
+    "baseline_p90": 2.1109,
+    "candidate_p90": 1.93545,
+    "decision": "no-gain"
+  },
+  {
+    "policy": "fast-start",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": 0.889,
+    "faster": 9,
+    "baseline_seconds": 26.69321,
+    "candidate_seconds": 25.91166,
+    "baseline_p90": 2.15705,
+    "candidate_p90": 1.96697,
+    "decision": "no-gain"
+  },
+  {
+    "policy": "short-memory",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": 2.657,
+    "faster": 13,
+    "baseline_seconds": 26.81588,
+    "candidate_seconds": 26.00824,
+    "baseline_p90": 2.15567,
+    "candidate_p90": 2.0111,
+    "decision": "no-gain"
+  },
+  {
+    "policy": "long-memory",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": 0.78,
+    "faster": 11,
+    "baseline_seconds": 27.68363,
+    "candidate_seconds": 27.21243,
+    "baseline_p90": 2.26045,
+    "candidate_p90": 2.25539,
+    "decision": "no-gain"
+  },
+  {
+    "policy": "prefer-deep",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": 0.365,
+    "faster": 10,
+    "baseline_seconds": 27.81409,
+    "candidate_seconds": 27.36373,
+    "baseline_p90": 2.22611,
+    "candidate_p90": 2.13944,
+    "decision": "no-gain"
+  },
+  {
+    "policy": "prefer-shallow",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": -0.454,
+    "faster": 8,
+    "baseline_seconds": 28.20662,
+    "candidate_seconds": 27.8656,
+    "baseline_p90": 2.2775,
+    "candidate_p90": 2.16392,
+    "decision": "no-gain"
+  },
+  {
+    "policy": "less-switching",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": 2.047,
+    "faster": 9,
+    "baseline_seconds": 26.68709,
+    "candidate_seconds": 25.84328,
+    "baseline_p90": 2.13808,
+    "candidate_p90": 1.99047,
+    "decision": "no-gain"
+  },
+  {
+    "policy": "responsive",
+    "pairs": 16,
+    "matched": 16,
+    "median_speed_pct": 1.582,
+    "faster": 11,
+    "baseline_seconds": 26.68826,
+    "candidate_seconds": 25.86162,
+    "baseline_p90": 2.13021,
+    "candidate_p90": 1.9978,
+    "decision": "no-gain"
+  }
+]

@@ -1,12 +1,9 @@
-"""Exact dense-prefix attention masks for a single Qwen4 verifier worker.
+"""Standalone dense-prefix mask checks against the unpatched MLX VLM package.
 
-The existing indexer still computes the selection object and updates its cache.
+oMLX 0.8.5 installs a separate compatibility implementation that skips this mask.
 Below the sparse threshold the boolean mask is determined only by query ends.
 The shortcut avoids consuming the lazy top-k and token-scatter graph.
 """
-
-from contextvars import ContextVar
-from functools import wraps
 
 
 def eligible(selection, ratio, budget):
@@ -45,51 +42,6 @@ def causal(mx, kernel, ends, length):
         output_shapes=[(1, 1, rows, length)],
         output_dtypes=[mx.bool_],
     )[0]
-
-
-def install(proof=False):
-    import mlx.core as mx
-    from mlx_vlm.models.qwen4_exp.language import Qwen4ExpQSAIndexer
-    from omlx.patches.mlx_lm_mtp import batch_generator as bg
-
-    if not mx.metal.is_available():
-        raise RuntimeError("The verifier mask requires Metal")
-    base = Qwen4ExpQSAIndexer.build_mask
-    if getattr(base, "_q4_mask", False):
-        return
-    kernel = make_kernel(mx)
-    active = ContextVar("qwen4_mask_state", default=None)
-    verify = bg._run_verify_cycle_chain
-
-    @wraps(verify)
-    def observe(generator, state, *args, **kwargs):
-        token = active.set(state)
-        try:
-            return verify(generator, state, *args, **kwargs)
-        finally:
-            active.reset(token)
-
-    @wraps(base)
-    def build(indexer, selection):
-        state = active.get()
-        if state is None or not eligible(
-            selection, indexer.compress_ratio, indexer.block_topk
-        ):
-            return base(indexer, selection)
-        if proof and hasattr(state, "_q4_mask_probe"):
-            state._q4_mask_probe.append(selection.key_len)
-        if not getattr(state, "_q4_mask_seen", False):
-            state._q4_mask_seen = True
-            print("Q4_LAB_MASK_ACTIVE=metal", flush=True)
-        return causal(mx, kernel, selection.query_ends, selection.key_len)
-
-    build._q4_mask = True
-    Qwen4ExpQSAIndexer.build_mask = build
-    bg._run_verify_cycle_chain = observe
-    if proof:
-        from mask_proof import install_probe
-
-        install_probe(active, bg, mx)
 
 
 def validate():

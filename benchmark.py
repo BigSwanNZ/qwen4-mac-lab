@@ -134,7 +134,7 @@ def one(k, task, n, rep, greedy=True):
         msg=msg,
     )
     if k == "m":
-        y["mask_active"] = "Q4_LAB_MASK_ACTIVE=metal" in s
+        y["tile_active"] = "Q4_LAB_TILE_ACTIVE=metal" in s
     return y
 
 
@@ -164,9 +164,9 @@ def worker(k):
 
         schedule_qwen4.install(os.environ["Q4_POLICY"])
     if k == "m":
-        import qsa_mask
+        import qsa_tile
 
-        qsa_mask.install(proof=os.environ.get("Q4_MASK_PROOF") == "1")
+        qsa_tile.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
     if k == "x":
         import timing
 
@@ -227,7 +227,7 @@ def launch(k, children, proof=False):
             if k in os.environ
         },
         "Q4_POLICY": POLICY,
-        "Q4_MASK_PROOF": "1" if proof else "0",
+        "Q4_TILE_PROOF": "1" if proof else "0",
         "HOME": str(root),
         "TMPDIR": str(root),
         "TMP": str(root),
@@ -277,7 +277,7 @@ def launch(k, children, proof=False):
 
 def run(suite, ks):
     if suite == "proof":
-        from mask_proof import check_records
+        from tile_proof import check_records
 
         path = P("m/proof.jsonl")
         for task in (jobs[0], longjob(71), longjob(390)):
@@ -398,7 +398,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal mask",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."

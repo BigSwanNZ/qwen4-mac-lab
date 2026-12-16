@@ -62,15 +62,15 @@ def compare(rows, baseline="a", candidate="u"):
         ] is not True:
             raise ValueError("Case or generation settings changed")
         if r["k"] == "m":
-            if type(r.get("mask_active")) is not bool:
-                raise ValueError("Missing mask activation evidence")
+            if type(r.get("tile_active")) is not bool:
+                raise ValueError("Missing tile activation evidence")
             if (
                 suite in ("smoke", "held", "complete", "recheck")
-                and not r["mask_active"]
+                and not r["tile_active"]
             ):
                 raise ValueError("Expected Metal path did not execute")
-            if suite == "context" and r["mask_active"]:
-                raise ValueError("Unexpected Metal mask in a long context")
+            if suite == "context" and r["tile_active"]:
+                raise ValueError("Unexpected Metal tile in a long context")
         if r["cached"] != 0 or r["checkpoint_index"] != INDEX:
             raise ValueError("Prefix hit or different checkpoint index")
         if (

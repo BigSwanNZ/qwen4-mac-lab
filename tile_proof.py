@@ -20,7 +20,7 @@ def check_records(case, probes):
         raise ValueError(f"Missing activation or fallback for {case}")
     for row in probes:
         if row["hits"] and not 3 <= row["max_key"] < 2052:
-            raise ValueError("Mask used outside the dense prefix")
+            raise ValueError("Tile used outside the dense prefix")
 
 
 def same_tree(mx, x, y, checks):
@@ -60,7 +60,7 @@ def install_probe(active, bg, mx):
             and inputs.shape[1] == 4
         ):
             baseline, candidate = copy_cache(cache), copy_cache(cache)
-            scratch = SimpleNamespace(_q4_mask_seen=True, _q4_mask_probe=[])
+            scratch = SimpleNamespace(_q4_tile_seen=True, _q4_tile_probe=[])
             token = active.set(None)
             try:
                 first = forward(model, inputs, baseline, *args, **kwargs)
@@ -79,7 +79,7 @@ def install_probe(active, bg, mx):
             )
             if not consistent or len(checks) < 3 or not mx.all(mx.stack(checks)).item():
                 raise RuntimeError("Verifier or cache mismatch")
-            hits = scratch._q4_mask_probe
+            hits = scratch._q4_tile_probe
             record = dict(
                 cycle=int(state.stats.cycles),
                 equal=True,

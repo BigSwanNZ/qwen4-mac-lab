@@ -18,7 +18,7 @@ def trial(suite):
     records = fixtures(suite)
     for row in records:
         if row["k"] == "u":
-            row.update(k="m", policy=None, mask_active=suite != "context")
+            row.update(k="m", policy=None, tile_active=suite != "context")
     return records
 
 
@@ -47,16 +47,16 @@ class Mask(unittest.TestCase):
         for suite in ("smoke", "held", "complete", "context", "recheck"):
             data = trial(suite)
             self.assertTrue(compare(data, candidate="m")["parity"])
-            data[1]["mask_active"] = not data[1]["mask_active"]
+            data[1]["tile_active"] = not data[1]["tile_active"]
             with self.assertRaises(ValueError):
                 compare(data, candidate="m")
-            del data[1]["mask_active"]
+            del data[1]["tile_active"]
             with self.assertRaises(ValueError):
                 compare(data, candidate="m")
 
     def test_quality_allows_short_generation_fallback(self):
         data = trial("quality")
-        data[1]["mask_active"] = False
+        data[1]["tile_active"] = False
         self.assertTrue(compare(data, candidate="m")["parity"])
 
 
@@ -91,7 +91,7 @@ class Audit(unittest.TestCase):
 
 class Replay(unittest.TestCase):
     def test_threshold_and_coverage(self):
-        from mask_proof import check_records
+        from tile_proof import check_records
 
         dense = dict(cycle=2, equal=True, arrays=100, hits=10, max_key=2051)
         sparse = dict(cycle=9, equal=True, arrays=100, hits=0, max_key=None)
@@ -111,7 +111,7 @@ class Replay(unittest.TestCase):
                 check_records("context71", rows)
 
     def test_state_structure_and_metadata(self):
-        from mask_proof import same_tree
+        from tile_proof import same_tree
 
         mx = SimpleNamespace(array=bytes)
         self.assertTrue(
@@ -120,3 +120,21 @@ class Replay(unittest.TestCase):
         self.assertFalse(same_tree(mx, [(None, 10)], [(None, 11)], []))
         self.assertFalse(same_tree(mx, [(None, 10)], [(None,)], []))
         self.assertFalse(same_tree(mx, [(None, 10)], [(None, 10.0)], []))
+
+
+class Tile(unittest.TestCase):
+    def test_limit_and_tile_shape(self):
+        from qsa_tile import eligible
+
+        for rows in (3, 4):
+            self.assertTrue(eligible(rows, 2051, 4, 512))
+            self.assertFalse(eligible(rows, 2052, 4, 512))
+            self.assertFalse(eligible(rows, rows - 1, 4, 512))
+        for v in [
+            (2, 100, 4, 512),
+            (5, 100, 4, 512),
+            (4, None, 4, 512),
+            (4, 100, 8, 512),
+            (4, 100, 4, 128),
+        ]:
+            self.assertFalse(eligible(*v))
