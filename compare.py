@@ -11,6 +11,7 @@ from pathlib import Path
 from benchmark import INDEX, HEADS, jobs
 from cases import (
     coding_series,
+    mixed_jobs,
     cold_document,
     followup,
     series,
@@ -20,10 +21,21 @@ from cases import (
     longjob,
 )
 from schedule_qwen4 import POLICIES
+from reference_draft import GATE_ID
 from prefill_report import boundary_summary, check_timing, compare_proof
 
 SCORED = frozenset(
-    ("quality", "context", "longdecode", "followup", "refcheck", "cold", "coldproof")
+    (
+        "quality",
+        "context",
+        "longdecode",
+        "followup",
+        "refcheck",
+        "mixed",
+        "mixedtrace",
+        "cold",
+        "coldproof",
+    )
 )
 
 
@@ -51,6 +63,9 @@ def design(suite):
             192,
             1,
         )
+    elif suite in ("mixed", "mixedtrace"):
+        tasks = [q for q, _ in mixed_jobs()]
+        limit, reps = 1792, 2 if suite == "mixed" else 1
     elif suite == "refcheck":
         tasks, limit, reps = [q for q, _ in coding_series()], 1792, 1
     elif suite == "series":
@@ -74,7 +89,7 @@ def p90(items):
 
 def compare(rows, baseline="a", candidate="u"):
     if baseline == candidate or not {baseline, candidate} <= set(
-        "abcdefgiumrynltq"
+        "abcdefgiumrynsltq"
     ) | set(HEADS):
         raise ValueError("Choose two different supported variants")
     if not rows or len({r["suite"] for r in rows}) != 1:
@@ -97,10 +112,17 @@ def compare(rows, baseline="a", candidate="u"):
             check_timing(r)
         if r["k"] == "q" and suite not in ("cold", "coldproof"):
             raise ValueError("Wide step outside cold trial")
-        if suite in ("series", "refcheck"):
-            if r.get("changed_input_present") is not True or r["finish"] != "stop":
+        mixed = suite in ("mixed", "mixedtrace")
+        if r["k"] == "s" and not mixed:
+            raise ValueError("Gated references outside mixed trial")
+        if mixed and (r["k"] not in "ars" or ("trace" in r) != (suite == "mixedtrace")):
+            raise ValueError("Unexpected variant or trace setting")
+        if mixed or suite in ("series", "refcheck"):
+            if (not mixed and r.get("changed_input_present") is not True) or r[
+                "finish"
+            ] != "stop":
                 raise ValueError("Incomplete or stale answer on a changed job")
-            if r["k"] in "ryn":
+            if r["k"] in "ryns":
                 seed = r["name"].endswith("-0")
                 spans = r.get("ref_windows")
                 proposed = r.get("reference_proposed")
@@ -120,6 +142,13 @@ def compare(rows, baseline="a", candidate="u"):
                     or (seed and r["reference_used"])
                 ):
                     raise ValueError("Invalid reference isolation evidence")
+                if r["k"] == "s" and (
+                    "gate" not in r
+                    or r["gate"] != (None if seed else GATE_ID)
+                    or type(r.get("cutoffs")) is not int
+                    or not 0 <= r["cutoffs"] <= spans // 6
+                ):
+                    raise ValueError("Invalid request gate evidence")
         if r["k"] in HEADS:
             if (
                 r.get("draft_head") != HEADS[r["k"]]

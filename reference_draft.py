@@ -84,7 +84,45 @@ def remap(seed, before, after):
     return tuple(result[:8192])
 
 
-def install(adapt=False):
+GATE_ID = "six-45-192-v1"
+
+
+class WindowGate:
+    """Pause only the extra reference source. Count completed copies only."""
+
+    def __init__(self):
+        self.pending = None
+        self.samples = self.drafted = self.accepted = 0
+        self.remaining = self.cutoffs = 0
+
+    def arm(self, stats, width):
+        self.pending = stats.copy_drafted, stats.copy_accepted, width
+
+    def advance(self, stats, committed):
+        # The runtime may discard a proposed span at a cache boundary.
+        # Count its trials only if the next verifier consumed that copy.
+        self.remaining = max(0, self.remaining - committed)
+        if self.pending is None:
+            return
+        before, hits, width = self.pending
+        self.pending = None
+        used = stats.copy_drafted - before
+        accepted = stats.copy_accepted - hits
+        if used == 0 and accepted == 0:
+            return
+        if used != width or not 0 <= accepted <= used or accepted + 1 != committed:
+            raise ValueError("Inconsistent copy accounting")
+        self.samples += 1
+        self.drafted += used
+        self.accepted += accepted
+        if self.samples == 6:
+            if 20 * self.accepted < 9 * self.drafted:
+                self.remaining = 192
+                self.cutoffs += 1
+            self.samples = self.drafted = self.accepted = 0
+
+
+def install(adapt=False, gate=False):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
     native = bg._context_copy_drafts
@@ -93,7 +131,17 @@ def install(adapt=False):
     @wraps(native)
     def candidate(g, state, committed, block=None):
         regular = native(g, state, committed, block)
-        if block is not None or not bg._is_greedy(g) or len(g.tokens) != 1:
+        if block is not None or len(g.tokens) != 1:
+            return regular
+        if not bg._is_greedy(g):
+            if (
+                gate
+                and session["key"] == "sample"
+                and session["ids"]
+                and not getattr(state, "_lab_bypass", False)
+            ):
+                print("LAB_SAMPLE_BYPASS", flush=True)
+                state._lab_bypass = True
             return regular
         if not hasattr(state, "_lab_reference"):
             path = Path("reference-mode")
@@ -114,6 +162,9 @@ def install(adapt=False):
                     print("LAB_EDIT=" + ("active" if remapped else "skip"), flush=True)
                 elif session["index"] is None:
                     session["index"] = Reference(session["ids"])
+                if gate:
+                    state._lab_gate = WindowGate()
+                    print("LAB_GATE_READY=" + GATE_ID, flush=True)
                 print("LAB_REFERENCE_READY=" + mode[5:], flush=True)
             else:
                 session.update(key=None, ids=[], index=None)
@@ -128,12 +179,23 @@ def install(adapt=False):
         if session["key"] != mode[5:] or session["index"] is None:
             return regular
         state._lab_tail = (state._lab_tail + list(committed))[-48:]
+        if gate:
+            control = state._lab_gate
+            before = control.cutoffs
+            control.advance(state.stats, len(committed))
+            if control.cutoffs > before:
+                print("LAB_REF_PAUSE", flush=True)
+            if control.remaining:
+                return regular
         room = g.max_tokens[0] - g._num_tokens[0] - len(committed) - 1
         span = session["index"].propose(
             state._lab_tail, room, state.context_copy.wide_window
         )
         if len(span) <= len(regular):
             return regular
+        if gate:
+            control.arm(state.stats, len(span))
+        state._lab_reference_width = len(span)
         print("LAB_REFERENCE_LENGTH=" + str(len(span)), flush=True)
         if not getattr(state, "_lab_hit", False):
             print("LAB_REFERENCE_USED", flush=True)

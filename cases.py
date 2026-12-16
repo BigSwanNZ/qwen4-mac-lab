@@ -318,3 +318,81 @@ def cold_document(rows):
         + " 对应的三条完整记录，每行一条，不加说明或代码围栏。"
     )
     return (f"cold{rows}", content, False), [data[i - 1] for i in chosen]
+
+
+def mixed_jobs():
+    """New code, numeric records and unrelated prompts for reference control."""
+    for i, label in enumerate(("Lime", "Flint", "Cobalt", "Pearl")):
+        name, size = label + "Ring", 26 + 4 * i
+        prompt = (
+            f"Implement a Python class named {name}, a circular buffer of integers "
+            f"with default capacity {size}. Use a fixed length list, overwrite "
+            "the oldest entry on overflow, and raise IndexError on empty reads. "
+            "Implement append, first, last, clear, __len__ and to_list in oldest-first order. "
+            "Include type hints and four unittest test methods in the same file. "
+            "Only return runnable Python source."
+        )
+        yield (
+            (f"ring-{i}", prompt, False),
+            (name, size, ("append", "first", "last", "clear", "__len__", "to_list")),
+        )
+    for i, label in enumerate(("Orchid", "Fern", "Willow", "Lotus")):
+        records = [
+            dict(
+                item_id=f"{label}-{j:02d}",
+                planned_units=24 + 3 * j + 2 * i,
+                actual_units=11 + 2 * j + i,
+                remaining_units=13 + j + i,
+            )
+            for j in range(1, 12)
+        ]
+        raw = "\n".join(
+            f"{r['item_id']} {r['planned_units']} {r['actual_units']}" for r in records
+        )
+        prompt = (
+            "将以下三列（编码、计划数量、实际数量）逐行转成缩进两格的 JSON 数组。"
+            "每个对象依次包含 item_id、planned_units、actual_units、remaining_units。"
+            "最后一个字段是计划数量减去实际数量。数量用整数。只输出 JSON，不要代码围栏。\n"
+            + raw
+        )
+        yield (f"counts-{i}", prompt, False), records
+    data = document(402)
+    locations = (93, 188, 379)
+    requests = [
+        (
+            "把下列名称按字母顺序排序，每行一个，保留大小写，不加编号。\nMango\nKiwi\nApricot\nCherry\nGrape\nBanana",
+            "Apricot\nBanana\nCherry\nGrape\nKiwi\nMango",
+        ),
+        (
+            "Only output the first twelve positive multiples of 6 separated by commas without spaces.",
+            ",".join(str(6 * i) for i in range(1, 13)),
+        ),
+        (
+            "以下是验收记录。\n"
+            + "\n".join(data)
+            + "\n依次逐字复制仓位 0093、0188、0379 的完整记录。只输出这三行，不加说明。",
+            "\n".join(data[j - 1] for j in locations),
+        ),
+        (
+            "把下面四组十六进制数转成十进制。只返回用空格分隔的四个整数，不加说明。\n2A 3C 10 FF",
+            "42 60 16 255",
+        ),
+    ]
+    for i, (prompt, expected) in enumerate(requests):
+        yield (f"varied-{i}", prompt, False), expected
+
+
+def score_mixed(text, expected):
+    import json
+
+    if isinstance(expected, tuple):
+        return code_contract(text, expected)
+    if isinstance(expected, list):
+        try:
+            value = json.loads(text)
+        except ValueError:
+            return False
+        return value == expected and all(
+            type(n) is int for r in value for k, n in r.items() if k != "item_id"
+        )
+    return text.strip() == expected

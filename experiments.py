@@ -93,12 +93,12 @@ def moe_summary(rows):
     }
 
 
-def sample_summary(rows):
+def sample_summary(rows, variants="ae"):
     expected = {
         (key, q[0]): digest((*q[:2], True, *q[3:]))
         for j, (q, _) in enumerate(quality_cases())
         if j % 6 < 3
-        for key in "ae"
+        for key in variants
     }
     for r in rows:
         if (
@@ -119,7 +119,7 @@ def sample_summary(rows):
     if expected:
         raise ValueError("Missing sampled trial")
     out = {}
-    for key in "ae":
+    for key in variants:
         side = [x for x in rows if x["k"] == key]
         out[key] = dict(
             cases=len(side),

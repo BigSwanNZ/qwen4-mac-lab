@@ -19,6 +19,8 @@ import re
 from schedule_qwen4 import POLICIES
 from cases import (
     coding_series,
+    mixed_jobs,
+    score_mixed,
     cold_document,
     code_contract,
     followup,
@@ -41,7 +43,7 @@ HEADS = {
 }
 
 RC_VARIANTS = frozenset("efivwzyn")
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynltpoq")
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoq")
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -155,13 +157,24 @@ def one(k, task, n, rep, greedy=True):
         cached=u.get("prompt_tokens_details", {}).get("cached_tokens", 0),
         msg=msg,
     )
-    if k in "ryn":
+    traces = re.findall(r"^LAB_WINDOWS=(.*)$", s, flags=re.MULTILINE)
+    if traces:
+        if len(traces) != 1:
+            raise RuntimeError("Multiple traces for a single response")
+        y["trace"] = json.loads(traces[0])
+    if k in "ryns":
         y["reference_ready"] = ("LAB_REFERENCE_READY=" + name.split("-")[0]) in s
         y["reference_proposed"] = sum(
             map(int, re.findall(r"LAB_REFERENCE_LENGTH=(\d+)", s))
         )
         y["ref_windows"] = s.count("LAB_REFERENCE_LENGTH=")
         y["reference_used"] = "LAB_REFERENCE_USED" in s
+    if k == "s":
+        y["gate"] = next(iter(re.findall(r"LAB_GATE_READY=(\S+)", s)), None)
+        y["cutoffs"] = s.count("LAB_REF_PAUSE")
+        if not greedy:
+            y["reference_ready"] = "LAB_REFERENCE_READY=" in s
+            y["sample_bypass"] = s.count("LAB_SAMPLE_BYPASS") == 1
     if k == "n":
         y["edit_mode"] = next(iter(re.findall(r"LAB_EDIT=(active|skip)", s)), "off")
     if k in HEADS:
@@ -201,10 +214,10 @@ def worker(k):
         import schedule_qwen4
 
         schedule_qwen4.install(os.environ["Q4_POLICY"])
-    if k in "ryn":
+    if k in "ryns":
         import reference_draft
 
-        reference_draft.install(adapt=k == "n")
+        reference_draft.install(adapt=k == "n", gate=k == "s")
     if k in HEADS:
         import draft_head
 
@@ -225,6 +238,10 @@ def worker(k):
             os.environ["Q4_COLD"] != "cold",
             os.environ["Q4_COLD"] == "boundary",
         )
+    if os.environ.get("Q4_CYCLES") in ("1", "routes"):
+        import cycle_trace
+
+        cycle_trace.install(routes=os.environ["Q4_CYCLES"] == "routes")
     if k == "o":
         import prefill_probe
 
@@ -240,7 +257,7 @@ def worker(k):
     main()
 
 
-def launch(k, children, proof=False, cold=""):
+def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
     root = ROOT / k
     root.mkdir()
     (root / "models").mkdir()
@@ -262,6 +279,7 @@ def launch(k, children, proof=False, cold=""):
         "g": 3,
         **dict.fromkeys(HEADS, 3),
         "r": 3,
+        "s": 3,
         "y": 3,
         "n": 3,
         "l": 3,
@@ -304,6 +322,7 @@ def launch(k, children, proof=False, cold=""):
         },
         "Q4_POLICY": POLICY,
         "Q4_COLD": cold,
+        "Q4_CYCLES": cycles,
         "Q4_TILE_PROOF": "1" if proof else "0",
         "HOME": str(root),
         "TMPDIR": str(root),
@@ -360,7 +379,11 @@ def launch(k, children, proof=False, cold=""):
     else:
         raise RuntimeError("No local worker health signal")
     for g in (False, True):
+        if sample_probe and g:
+            (root / "reference-mode").write_text("seed-sample")
         ask(k, "写一篇关于高层建筑材料追踪的文章，要求不少于1200字。", 90, True, g)
+    if sample_probe:
+        (root / "reference-mode").write_text("read-sample")
 
 
 def run(suite, ks):
@@ -460,7 +483,7 @@ def run(suite, ks):
     orders = ["aeiu", "eiau", "iuae", "ieua", "euai", "auie"]
 
     def order(base):
-        if set(ks).intersection(HEADS) or "g" in ks:
+        if set(ks).intersection(HEADS) or "g" in ks or ks == "as":
             mapping = dict(zip("aeiu", ks))
             fixed = "".join(mapping[c] for c in base if c in mapping)
             return fixed + "".join(c for c in ks if c not in fixed)
@@ -502,6 +525,20 @@ def run(suite, ks):
                     row["ok"] = (
                         row["msg"].get("content") or ""
                     ).strip().splitlines() == answers
+                    record(suite, row)
+    elif suite in ("mixed", "mixedtrace"):
+        for rep in range(2 if suite == "mixed" else 1):
+            for j, (task, expected) in enumerate(mixed_jobs()):
+                group, idx = task[0].split("-")
+                pos = j % len(ks)
+                order = ks[pos:] + ks[:pos]
+                for k in order if rep == 0 else order[::-1]:
+                    if k in "rs":
+                        P(k, "reference-mode").write_text(
+                            ("seed-" if idx == "0" else "read-") + group
+                        )
+                    row = one(k, task, 1792, rep)
+                    row["ok"] = score_mixed(row["msg"].get("content") or "", expected)
                     record(suite, row)
     elif suite == "refcheck":
         for j, (task, expected) in enumerate(coding_series()):
@@ -643,6 +680,8 @@ def benchmark():
             "longdecode",
             "series",
             "refcheck",
+            "mixed",
+            "mixedtrace",
             "local",
             "followup",
             "profile",
@@ -652,7 +691,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -682,7 +721,25 @@ def benchmark():
         action="store_true",
         help="On coldproof, also hash GDN, MoE and QSA sublayers around the first step boundary",
     )
+    parser.add_argument(
+        "--cycle-trace",
+        action="store_true",
+        help="Record per-cycle singleton dispatch metrics for synthetic series",
+    )
+    parser.add_argument(
+        "--route-trace",
+        action="store_true",
+        help="Count routed expert reuse in a separate reference diagnostic",
+    )
     args = parser.parse_args()
+    if args.route_trace and not (
+        args.cycle_trace and args.suite == "series" and args.variants == "r"
+    ):
+        parser.error("Use --route-trace with --suite series --variants r --cycle-trace")
+    if args.suite == "mixedtrace" and not args.cycle_trace:
+        parser.error("Use --cycle-trace for mixedtrace")
+    if args.cycle_trace and args.suite not in ("series", "refcheck", "mixedtrace"):
+        parser.error("Cycle tracing is restricted to synthetic series")
     if args.boundary and args.suite != "coldproof":
         parser.error("Use --boundary only with --suite coldproof")
     if not args.allow_model_code:
@@ -713,7 +770,16 @@ def benchmark():
         or len(ks) > 4
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
-        or (set(ks) & set("ryn") and args.suite not in ("series", "refcheck", "local"))
+        or (args.suite in ("mixed", "mixedtrace") and ks != "ars")
+        or (
+            "s" in ks
+            and args.suite not in ("mixed", "mixedtrace")
+            and (args.suite != "daily" or ks != "as")
+        )
+        or (
+            set(ks) & set("ryn")
+            and args.suite not in ("series", "refcheck", "local", "mixed", "mixedtrace")
+        )
         or ("q" in ks and args.suite not in ("cold", "coldproof"))
         or (args.suite in ("cold", "coldproof") and ks != "aq")
         or ("o" in ks) != (args.suite == "prefill")
@@ -775,7 +841,18 @@ def execute(ks, args):
         cold = "boundary"
     try:
         for k in ks:
-            launch(k, children, proof=args.suite == "proof", cold=cold)
+            launch(
+                k,
+                children,
+                proof=args.suite == "proof",
+                cold=cold,
+                cycles="routes"
+                if args.route_trace
+                else "1"
+                if args.cycle_trace
+                else "0",
+                sample_probe=k == "s" and args.suite == "daily",
+            )
         if args.suite == "local":
             local_batch(ks, args.prompts)
         elif args.suite == "audit":
