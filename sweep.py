@@ -107,7 +107,7 @@ def gpu_utilization():
     )
 
 
-def guard():
+def guard(extra_workers=0):
     if shutil.disk_usage(tempfile.gettempdir()).free < 12 * 2**30:
         return "disk"
     if sys.platform == "darwin":
@@ -120,7 +120,7 @@ def guard():
             )
             * page
         )
-        if available < 130 * 2**30:
+        if available < (130 + 55 * extra_workers) * 2**30:
             return "memory"
         if os.getloadavg()[0] > (os.cpu_count() or 1) * 0.85:
             return "cpu"

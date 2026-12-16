@@ -193,3 +193,114 @@ COMPLETE = [
         True,
     ),
 ]
+
+
+def series():
+    """Different jobs in each series, first request pays to seed the reference."""
+    for family in ("records", "config", "code"):
+        for i, label in enumerate(("cedar", "birch", "maple", "olive")):
+            if family == "records":
+                rows = [
+                    f"{label}-{n + 1} {n * 5 + i + 13} {n * 3 + i + 4}"
+                    for n in range(10)
+                ]
+                prompt = (
+                    "把下面的仓库盘点数据按顺序转换成缩进两格的 JSON 数组。每行对应一个对象，"
+                    "按顺序给出字段 stock_code、expected_quantity、counted_quantity、"
+                    "quantity_variance（实盘减预期）、requires_review（有差异为 true）。"
+                    "原表三列分别为编码、预期、实盘。只输出 JSON。\n" + "\n".join(rows)
+                )
+            elif family == "config":
+                prompt = (
+                    "Generate a Kubernetes Deployment and Service YAML for an internal "
+                    f"web application named {label}, image registry.local/{label}:1.{i}, "
+                    f"replicas {i + 2}, container port {8100 + i}, service port 80. "
+                    "Include HTTP /health readiness and liveness probes, resource limits of "
+                    "512Mi and one CPU and requests of 128Mi and 100m. Use the app label. "
+                    "Use two spaces of indentation. Only YAML, no Markdown or commentary."
+                )
+            else:
+                prompt = (
+                    f"Write a complete Python class {label.title()}Queue for a bounded FIFO "
+                    f"of strings. Use collections.deque, a default capacity of {32 + i}, "
+                    "push, pop, peek, __len__, exceptions on overflow and underflow, type "
+                    "annotations and five unittest test methods. Only code without fences."
+                )
+            yield (f"{family}-{i}", prompt, False)
+
+
+def followup(n, i):
+    """Same document, different question. The three requested records change."""
+    rows = document(n)
+    targets = (17 + i * 23, n // 2 - i * 7, n - 9 - i * 13)
+    message = (
+        f"以下为 {n} 行仓位验收记录。\n"
+        + "\n".join(rows)
+        + "\n逐字输出仓位 "
+        + "、".join(f"{j:04d}" for j in targets)
+        + " 的三行记录，顺序不变，不要说明、标题或代码围栏。"
+    )
+    return (f"doc{n}-{i}", message, False), [rows[j - 1] for j in targets]
+
+
+def coding_series():
+    """Frozen after the FIFO discovery run. No seed appears in later prompts."""
+    for family in ("stack", "window"):
+        for i, word in enumerate(("Granite", "Quartz", "Onyx", "Marble")):
+            if family == "stack":
+                name, value = word + "Stack", 45 + 3 * i
+                spec = (
+                    f"a stack of integers, with capacity defaulting to {value}. "
+                    "Use a Python list. Provide push, pop, top, clear, and __len__. "
+                    "Raise OverflowError on overflow, IndexError on underflow. "
+                )
+                methods = ("push", "pop", "top", "clear", "__len__")
+            else:
+                name, value = word + "Window", 13 + 2 * i
+                spec = (
+                    f"a moving window of floats of default width {value}. "
+                    "Use a deque with automatic eviction. Provide add, mean, minimum, maximum, "
+                    "and __len__. Raise ValueError when querying an empty window. "
+                )
+                methods = ("add", "mean", "minimum", "maximum", "__len__")
+            prompt = (
+                f"Implement a Python class called {name} for "
+                + spec
+                + "Include type hints, docstrings, and four unittest cases covering normal "
+                "behavior and exceptions. Output the complete runnable source only, "
+                "no markdown or explanatory text."
+            )
+            yield (f"{family}-{i}", prompt, False), (name, value, methods)
+
+
+def code_contract(source, expected):
+    """Check syntax and shape without executing generated code."""
+    import ast
+
+    name, value, methods = expected
+    lines = source.strip().splitlines()
+    if lines and lines[0].startswith("```") and lines[-1].strip() == "```":
+        source = "\n".join(lines[1:-1])
+    try:
+        tree = ast.parse(source)
+        compile(tree, "<generated>", "exec")
+    except (SyntaxError, TypeError, ValueError, RecursionError):
+        return False
+    cls = next(
+        (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name), None
+    )
+    if not cls:
+        return False
+    functions = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
+    if not set(methods).issubset(functions) or "__init__" not in functions:
+        return False
+    init = functions["__init__"]
+    has_default = any(
+        isinstance(n, ast.Constant) and n.value == value
+        for n in init.args.defaults + init.args.kw_defaults
+    )
+    tests = sum(
+        isinstance(n, ast.FunctionDef) and n.name.startswith("test")
+        for n in ast.walk(tree)
+    )
+    return has_default and tests >= 4

@@ -1,4 +1,6 @@
-# Local experiment queue
+# Legacy scheduler queue
+
+All eight policies have been screened. For current experiments use the [research plan](../ROADMAP.md) and the [guarded trial launcher](second-cycle.md). Repeating this queue only reproduces the scheduler screen.
 
 Use a trusted, pinned checkout. Run the controller from the same account as the local model once the model code and interpreter have been reviewed. Stop any duplicate local experiment first.
 

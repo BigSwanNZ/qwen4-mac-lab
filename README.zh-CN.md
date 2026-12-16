@@ -1,8 +1,10 @@
 # Qwen4 Mac Lab
 
-[最新一轮数据](docs/follow-up.md) · [首版数据](docs/results.md) · [技术路线](ROADMAP.md) · [任务进度](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones) · [English](README.md)
+[最新一轮数据](docs/second-cycle.md) · [调度实验](docs/follow-up.md) · [首版数据](docs/results.md) · [技术路线](ROADMAP.md) · [任务进度](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones) · [English](README.md)
 
 项目研究 Apple 芯片上的 Qwen4 单请求推理。目标是在保持权重、采样方式和主模型验证逻辑不变的条件下，缩短用户等到完整正确答案的时间。
+
+**连续生成相似代码时，参考草稿可以减少验证次数。** 两组新任务共 8 次请求，包含首份代码。候选引擎加参考草稿相对现用基线的配对生成速度中位数提高 17.92%，总耗时从 33.47 秒降至 29.07 秒。固定同一候选引擎后，参考草稿本身对应 11.41% 和 8.37% 的收益。8 次请求的输出都一致。频繁变化的数字表格反而变慢。[本地试用方法和完整对照](docs/second-cycle.md)包含独立运行入口、回退方法、负结果和适用范围。
 
 **当前建议保留固定草稿深度 3。** 在一台有其他计算任务的 M3 Ultra 上，自适应策略与基线的 71 对贪心输出都一致，其中含重复题。两轮固定长度实验的配对提速中位数分别为 +0.94% 和 −3.85%。30 道短题两边都答对 23 道。样本一致无法保证所有任务质量不变。
 
@@ -17,6 +19,7 @@ git clone https://github.com/BigSwanNZ/qwen4-mac-lab.git
 cd qwen4-mac-lab
 python3 -B -m unittest discover -s tests -v
 python3 -B verify_snapshot.py
+python3 -B experiments.py
 python3 -B profile_report.py evidence/verifier-trace.ndjson
 ```
 
@@ -28,7 +31,7 @@ python3 -B benchmark.py --allow-model-code --suite held --variants au --policy f
 python3 -B compare.py runs/held.jsonl
 ```
 
-参数和其他测试套件见[运行说明](README.md)。[本机队列](docs/nightly.md)依次筛选八种策略，入围后核对短题、完整回答和长文检索，最后再复测速度。队列不会自动部署或上传结果。
+参数和其他测试套件见[运行说明](README.md)。[旧版调度实验队列](docs/nightly.md)依次筛选八种策略，入围后核对短题、完整回答和长文检索，最后再复测速度。队列不会自动部署或上传结果。
 
 ## Metal 内核验证
 

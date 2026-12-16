@@ -17,9 +17,30 @@ import tempfile
 import contextlib
 import re
 from schedule_qwen4 import POLICIES
+from cases import (
+    coding_series,
+    code_contract,
+    followup,
+    series,
+    COMPLETE,
+    OPEN,
+    quality_cases,
+    verify,
+    longjob,
+    document,
+)
 
-from cases import COMPLETE, OPEN, quality_cases, verify, longjob, document
+HEADS = {
+    "h": "compact",
+    "j": "wide",
+    "k": "full",
+    "v": "compact",
+    "w": "wide",
+    "z": "full",
+}
 
+RC_VARIANTS = frozenset("efivwzyn")
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynltp")
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -133,6 +154,20 @@ def one(k, task, n, rep, greedy=True):
         cached=u.get("prompt_tokens_details", {}).get("cached_tokens", 0),
         msg=msg,
     )
+    if k in "ryn":
+        y["reference_ready"] = ("LAB_REFERENCE_READY=" + name.split("-")[0]) in s
+        y["reference_proposed"] = sum(
+            map(int, re.findall(r"LAB_REFERENCE_LENGTH=(\d+)", s))
+        )
+        y["ref_windows"] = s.count("LAB_REFERENCE_LENGTH=")
+        y["reference_used"] = "LAB_REFERENCE_USED" in s
+    if k == "n":
+        y["edit_mode"] = next(iter(re.findall(r"LAB_EDIT=(active|skip)", s)), "off")
+    if k in HEADS:
+        y["draft_head"] = HEADS[k]
+        y["draft_active"] = ("LAB_DRAFT_HEAD=" + HEADS[k]) in s
+    if k == "g":
+        y["graph_active"] = "LAB_MOE_COMPILED" in s
     if k == "m":
         y["tile_active"] = "Q4_LAB_TILE_ACTIVE=metal" in s
     return y
@@ -152,21 +187,37 @@ def record(suite, row):
 
 
 def worker(k):
-    if k in "efi":
+    if k in RC_VARIANTS:
         sys.path.insert(0, str(P.cwd().parent / "rc"))
     import omlx
     from omlx.cli import main
 
-    if omlx.__version__ != ("0.8.6rc2" if k in "efi" else "0.8.5"):
+    if omlx.__version__ != ("0.8.6rc2" if k in RC_VARIANTS else "0.8.5"):
         raise ValueError("Unexpected oMLX version")
     if k in "iu":
         import schedule_qwen4
 
         schedule_qwen4.install(os.environ["Q4_POLICY"])
+    if k in "ryn":
+        import reference_draft
+
+        reference_draft.install(adapt=k == "n")
+    if k in HEADS:
+        import draft_head
+
+        draft_head.install(HEADS[k])
     if k == "m":
         import qsa_tile
 
         qsa_tile.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "g":
+        import moe_graph
+
+        moe_graph.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "p":
+        import moe_probe
+
+        moe_probe.install()
     if k == "x":
         import timing
 
@@ -190,6 +241,14 @@ def launch(k, children, proof=False):
         "i": 3,
         "m": 3,
         "x": 3,
+        "p": 3,
+        "g": 3,
+        **dict.fromkeys(HEADS, 3),
+        "r": 3,
+        "y": 3,
+        "n": 3,
+        "l": 3,
+        "t": 3,
     }[k]
     cfg = dict(
         max_context_window=131072,
@@ -251,7 +310,18 @@ def launch(k, children, proof=False):
         port,
         "--model-dir",
         root / "models",
-        "--no-cache",
+        *(
+            [
+                "--paged-ssd-cache-dir",
+                str(root / "blocks"),
+                "--paged-ssd-cache-max-size",
+                "12GB",
+                "--hot-cache-max-size",
+                "8GB" if k == "t" else "0",
+            ]
+            if k in "lt"
+            else ["--no-cache"]
+        ),
         "--headless",
     ]
     with (root / "run.log").open("wb") as log:
@@ -276,18 +346,43 @@ def launch(k, children, proof=False):
 
 
 def run(suite, ks):
+    if suite == "moe":
+        marker = P("p/probe-moe")
+        marker.touch()
+        try:
+            for task in jobs[:2]:
+                path = P("p/moe-results")
+                path.write_text("")
+                one("p", task, 192, 0)
+                records = [json.loads(line) for line in path.read_text().splitlines()]
+                if len(records) < 2:
+                    raise ValueError("Insufficient four-row MoE captures")
+                print(
+                    json.dumps(dict(suite=suite, case=task[0], records=records)),
+                    flush=True,
+                )
+        finally:
+            marker.unlink(missing_ok=True)
+        return
     if suite == "proof":
         from tile_proof import check_records
 
-        path = P("m/proof.jsonl")
+        from moe_graph import check_graph
+
+        path = P(ks, "proof.jsonl")
         for task in (jobs[0], longjob(71), longjob(390)):
             path.write_text("")
-            row = one("m", task, 160, 0)
+            row = one(ks, task, 160, 0)
             probes = [json.loads(line) for line in path.read_text().splitlines()]
-            check_records(task[0], probes)
+            if ks == "g":
+                check_graph(probes)
+            else:
+                check_records(task[0], probes)
             print(
                 json.dumps(
-                    dict(suite=suite, name=task[0], prompt=row["p"], probes=probes)
+                    dict(
+                        suite=suite, k=ks, name=task[0], prompt=row["p"], probes=probes
+                    )
                 ),
                 flush=True,
             )
@@ -317,6 +412,10 @@ def run(suite, ks):
     orders = ["aeiu", "eiau", "iuae", "ieua", "euai", "auie"]
 
     def order(base):
+        if set(ks).intersection(HEADS) or "g" in ks:
+            mapping = dict(zip("aeiu", ks))
+            fixed = "".join(mapping[c] for c in base if c in mapping)
+            return fixed + "".join(c for c in ks if c not in fixed)
         if "m" in ks and "u" not in ks:
             base = base.replace("u", "m")
         return "".join(k for k in base if k in ks) + "".join(
@@ -345,6 +444,54 @@ def run(suite, ks):
         for rep, seq in enumerate(orders):
             for k in order(seq):
                 record(suite, one(k, OPEN[6], 256, rep))
+    elif suite == "followup":
+        for n in (390, 1200):
+            for index in range(4):
+                task, answers = followup(n, index)
+                order_offset = (index + (n == 1200)) % len(ks)
+                for k in ks[order_offset:] + ks[:order_offset]:
+                    row = one(k, task, 192, 0)
+                    row["ok"] = (
+                        row["msg"].get("content") or ""
+                    ).strip().splitlines() == answers
+                    record(suite, row)
+    elif suite == "refcheck":
+        for j, (task, expected) in enumerate(coding_series()):
+            group, idx = task[0].split("-")
+            seq = ks[j % len(ks) :] + ks[: j % len(ks)]
+            for k in seq:
+                if k in "ryn":
+                    P(k, "reference-mode").write_text(
+                        ("seed-" if idx == "0" else "read-") + group
+                    )
+                row = one(k, task, 1792, 0)
+                source = row["msg"].get("content") or ""
+                row["changed_input_present"] = expected[0] in source
+                row["ok"] = code_contract(source, expected)
+                record(suite, row)
+    elif suite == "series":
+        for j, task in enumerate(series()):
+            key, idx = task[0].split("-")
+            for k in ks if j % 2 == 0 else ks[::-1]:
+                if k in "ryn":
+                    P(k, "reference-mode").write_text(
+                        ("seed-" if idx == "0" else "read-") + key
+                    )
+                row = one(k, task, 1280, 0)
+                row["changed_input_present"] = ("cedar", "birch", "maple", "olive")[
+                    int(idx)
+                ] in (row["msg"].get("content") or "").lower()
+                record(suite, row)
+    elif suite == "longdecode":
+        for n, layout in [(1200, ks), (2400, ks[::-1])]:
+            for rep, seq in enumerate((layout, layout[::-1])):
+                for k in seq:
+                    y = one(k, longjob(n), 768, rep)
+                    doc = document(n)
+                    y["ok"] = all(
+                        doc[i - 1] in y["msg"]["content"] for i in (17, n // 2, n - 9)
+                    )
+                    record(suite, y)
     elif suite == "context":
         for rep, seq in enumerate(["aeiu", "iuea", "euai"]):
             for k in order(seq):
@@ -375,15 +522,66 @@ def run(suite, ks):
                         record(suite, one(k, q, 256, rep))
 
 
+def read_prompts(lines):
+    prompts = []
+    for line in lines:
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"prompt", "thinking", "max_tokens"}
+            or not isinstance(row["prompt"], str)
+            or not row["prompt"].strip()
+            or type(row["thinking"]) is not bool
+            or type(row["max_tokens"]) is not int
+            or not 1 <= row["max_tokens"] <= 16384
+        ):
+            raise ValueError(
+                "Expected prompt, explicit boolean thinking, and max_tokens from 1 to 16384"
+            )
+        prompts.append(row)
+    if not 2 <= len(prompts) <= 64:
+        raise ValueError("Use one related batch of 2 to 64 prompts")
+    return prompts
+
+
+def local_batch(k, prompts):
+    """Local, single-owner, explicit greedy jobs. Output includes model text."""
+    for i, item in enumerate(prompts):
+        if k in "ryn":
+            P(k, "reference-mode").write_text("read-local" if i else "seed-local")
+        y = one(
+            k, (f"local-{i}", item["prompt"], item["thinking"]), item["max_tokens"], 0
+        )
+        print(
+            json.dumps(
+                dict(
+                    index=i,
+                    message=y["msg"],
+                    finish=y["finish"],
+                    tokens=y["g"],
+                    seconds=y["wall"],
+                    decode_tps=y["t"],
+                    reference_windows=y.get("ref_windows", 0),
+                ),
+                ensure_ascii=False,
+                allow_nan=False,
+            ),
+            flush=True,
+        )
+
+
 def benchmark():
     global ROOT, MODEL_DIR, RUNTIME, POLICY
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
         "--suite",
         choices=[
             "complete",
             "audit",
             "proof",
+            "moe",
             "recheck",
             "smoke",
             "held",
@@ -391,6 +589,11 @@ def benchmark():
             "daily",
             "sample",
             "context",
+            "longdecode",
+            "series",
+            "refcheck",
+            "local",
+            "followup",
             "profile",
             "screen",
         ],
@@ -398,7 +601,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, l/t: disk/hot cache, g: compiled MoE, p: replay MoE",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -437,6 +640,7 @@ def benchmark():
         args.wheel = args.wheel.expanduser().resolve()
     ks = args.variants or {
         "profile": "x",
+        "moe": "p",
         "proof": "m",
         "screen": "abcd",
         "smoke": "au",
@@ -446,13 +650,21 @@ def benchmark():
         not ks
         or len(set(ks)) != len(ks)
         or len(ks) > 4
-        or set(ks) - set("abcdefiumx")
+        or set(ks) - VARIANTS
+        or (set(ks) & set("lt") and args.suite != "followup")
+        or (set(ks) & set("ryn") and args.suite not in ("series", "refcheck", "local"))
+        or ("p" in ks) != (args.suite == "moe")
+        or (args.suite == "moe" and ks != "p")
         or ("x" in ks) != (args.suite == "profile")
         or ("x" in ks and ks != "x")
-        or (args.suite == "proof" and ks != "m")
+        or (args.suite == "proof" and ks not in ("m", "g"))
     ):
         parser.error("Invalid variant list")
-    if set(ks) & set("efi") and not (args.wheel or args.download_rc):
+    if args.suite == "local":
+        if ks not in ("a", "e", "r", "y", "n"):
+            parser.error("Local batches need one explicit variant a, e, r, y or n")
+        args.prompts = read_prompts(sys.stdin)
+    if set(ks) & RC_VARIANTS and not (args.wheel or args.download_rc):
         parser.error("RC2 requires --wheel PATH or --download-rc")
     idx = MODEL_DIR / "model.safetensors.index.json"
     if not idx.is_file():
@@ -471,7 +683,7 @@ def benchmark():
 
 
 def execute(ks, args):
-    if set(ks) & set("efi"):
+    if set(ks) & RC_VARIANTS:
         whl = args.wheel or ROOT / "rc.whl"
         if not args.wheel:
             subprocess.run(
@@ -496,7 +708,9 @@ def execute(ks, args):
     try:
         for k in ks:
             launch(k, children, proof=args.suite == "proof")
-        if args.suite == "audit":
+        if args.suite == "local":
+            local_batch(ks, args.prompts)
+        elif args.suite == "audit":
             for suite in ("held", "quality", "complete", "context"):
                 run(suite, ks)
         else:
@@ -514,9 +728,7 @@ def execute(ks, args):
 
 
 if __name__ == "__main__":
-    if os.environ.get("Q4_TEMP_WORKER") in tuple("abcdefiumx") and sys.argv[1:2] == [
-        "serve"
-    ]:
+    if os.environ.get("Q4_TEMP_WORKER") in VARIANTS and sys.argv[1:2] == ["serve"]:
         worker(os.environ["Q4_TEMP_WORKER"])
     else:
 

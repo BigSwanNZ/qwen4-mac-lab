@@ -9,11 +9,17 @@
 | [v0.3](https://github.com/BigSwanNZ/qwen4-mac-lab/milestone/2) | [MoE dispatch](https://github.com/BigSwanNZ/qwen4-mac-lab/issues/3) and [sparse attention](https://github.com/BigSwanNZ/qwen4-mac-lab/issues/4) | Validate exact routing, hidden states, logits, cache positions and rollback. Repeat timing with instrumentation disabled. |
 | [v0.4](https://github.com/BigSwanNZ/qwen4-mac-lab/milestone/3) | [Independent reproduction](https://github.com/BigSwanNZ/qwen4-mac-lab/issues/5) | Freeze candidates, test unseen tasks, repeat sampling, inspect answer quality blind and reproduce on another Mac. |
 
-## Current evidence
+## Current evidence and next experiments
 
-[Eight-policy screening and the projection-tile audit](docs/follow-up.md) left the fixed depth 3 configuration in place. No policy cleared the first gate. Changing the tile width alone did not speed up complete answers. The next controlled comparisons are the engine-version crossover and MoE dispatch. Keep the mask prototype separate because the deployed compatibility implementation already skips that operation for short prefixes.
+[Eight policies and attention tiles](docs/follow-up.md) failed screening. [The next cycle](docs/second-cycle.md) measured the isolated engine effect, three alternative proposal heads, a compiled routed MoE, prefix reuse and two reference policies. The general-purpose baseline remains fixed depth 3. A matched code batch is useful for further work. It cannot establish a general single-request gain.
 
-## Automated decision process
+1. **Cold long documents.** Trace 10K, 32K and 65K tokens using fixed document prefixes. Record actual prefill chunk sizes, sparse-index selection, gather and target attention time. Compare one scheduling or Metal change against the same engine. Check row outputs, index offsets, cache rollback, retrieval and first token before timing with tracing off. Do not count an existing prefix hit as a new kernel gain.
+2. **Generation.** Instrument accepted reference length, rejected rows and time per committed token. Use a bounded online cutoff when a proposal repeatedly loses to native MTP. Test mixed code, tables and unrelated jobs, including all seeds. Preserve the natural baseline for standalone prompts. Measure native verifier dispatch and memory traffic before changing layer boundaries again.
+3. **Confirmation.** Freeze the candidate before each of two fresh multi-domain rounds. Require at least 25% median paired single-stream decode gain and 15% lower total time on natural completions in each round. Retain matched greedy messages and lengths, zero new scored errors, retrieval integrity and unmodified thinking budgets. Check sampling quality separately with repeated draws and blind review. Publish per-task regressions. Reproduce independently and test installation and rollback before recommending any service change.
+
+The earlier 3% cutoff is only a low-cost screening threshold. Skip busy machines and preserve all negative results. Use the resource-guarded entry point and run independent hardware jobs serially.
+
+## Legacy scheduler screen
 
 1. Compare each of eight policies with fixed depth 3 on eight prompts in forward and reverse order. Require identical normalized outputs, a median paired generation gain of at least 3%, at least 10/16 wins and no more than 5% extra p90 wall time.
 2. Test survivors on 30 scored short tasks, 6 naturally terminated answers and 3 long retrieval trials. Require parity, zero new task errors, 3/3 retrieval passes, and at most 2% extra total time and 5% extra p90 time in each suite.

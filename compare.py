@@ -8,8 +8,16 @@ import re
 import statistics as stats
 from pathlib import Path
 
-from benchmark import INDEX, jobs
-from cases import OPEN, COMPLETE, quality_cases, longjob
+from benchmark import INDEX, HEADS, jobs
+from cases import (
+    coding_series,
+    followup,
+    series,
+    OPEN,
+    COMPLETE,
+    quality_cases,
+    longjob,
+)
 from schedule_qwen4 import POLICIES
 
 
@@ -27,6 +35,18 @@ def design(suite):
         tasks, limit, reps = COMPLETE, 2048, 1
     elif suite == "quality":
         tasks, limit, reps = [q for q, _ in quality_cases()], 128, 1
+    elif suite == "followup":
+        tasks, limit, reps = (
+            [followup(n, i)[0] for n in (390, 1200) for i in range(4)],
+            192,
+            1,
+        )
+    elif suite == "refcheck":
+        tasks, limit, reps = [q for q, _ in coding_series()], 1792, 1
+    elif suite == "series":
+        tasks, limit, reps = list(series()), 1280, 1
+    elif suite == "longdecode":
+        tasks, limit, reps = [longjob(1200), longjob(2400)], 768, 2
     elif suite == "context":
         tasks, limit, reps = [longjob(390)], 256, 3
     elif suite == "recheck":
@@ -43,7 +63,9 @@ def p90(items):
 
 
 def compare(rows, baseline="a", candidate="u"):
-    if baseline == candidate or not {baseline, candidate} <= set("abcdefium"):
+    if baseline == candidate or not {baseline, candidate} <= set(
+        "abcdefgiumrynlt"
+    ) | set(HEADS):
         raise ValueError("Choose two different supported variants")
     if not rows or len({r["suite"] for r in rows}) != 1:
         raise ValueError("Pass exactly one non-empty suite")
@@ -61,6 +83,42 @@ def compare(rows, baseline="a", candidate="u"):
             "greedy"
         ] is not True:
             raise ValueError("Case or generation settings changed")
+        if suite in ("series", "refcheck"):
+            if r.get("changed_input_present") is not True or r["finish"] != "stop":
+                raise ValueError("Incomplete or stale answer on a changed job")
+            if r["k"] in "ryn":
+                seed = r["name"].endswith("-0")
+                spans = r.get("ref_windows")
+                proposed = r.get("reference_proposed")
+                if r["k"] == "n" and (
+                    r.get("edit_mode") not in (("off",) if seed else ("active", "skip"))
+                    or (r["edit_mode"] == "skip" and r.get("reference_used"))
+                ):
+                    raise ValueError("Inconsistent edit marker")
+                if (
+                    type(spans) is not int
+                    or type(proposed) is not int
+                    or type(r["cycles"]) is not int
+                    or not 0 <= spans <= r["cycles"]
+                    or not 3 * spans <= proposed <= 15 * spans
+                    or r.get("reference_used") is not bool(spans)
+                    or r.get("reference_ready") is not (not seed)
+                    or (seed and r["reference_used"])
+                ):
+                    raise ValueError("Invalid reference isolation evidence")
+        if r["k"] in HEADS:
+            if (
+                r.get("draft_head") != HEADS[r["k"]]
+                or type(r.get("draft_active")) is not bool
+            ):
+                raise ValueError("Missing draft head evidence")
+            if (
+                suite in ("held", "recheck", "smoke", "complete")
+                and not r["draft_active"]
+            ):
+                raise ValueError("Draft shortlist never ran")
+        if r["k"] == "g" and r.get("graph_active") is not True:
+            raise ValueError("Expected compiled MoE did not execute")
         if r["k"] == "m":
             if type(r.get("tile_active")) is not bool:
                 raise ValueError("Missing tile activation evidence")
@@ -71,7 +129,12 @@ def compare(rows, baseline="a", candidate="u"):
                 raise ValueError("Expected Metal path did not execute")
             if suite == "context" and r["tile_active"]:
                 raise ValueError("Unexpected Metal tile in a long context")
-        if r["cached"] != 0 or r["checkpoint_index"] != INDEX:
+        if suite == "followup" and r["k"] in "lt":
+            if type(r["cached"]) is not int or not 0 <= r["cached"] < r["p"]:
+                raise ValueError("Invalid prefix length")
+        elif r["cached"] != 0:
+            raise ValueError("Unexpected prefix hit")
+        if r["checkpoint_index"] != INDEX:
             raise ValueError("Prefix hit or different checkpoint index")
         if (
             any(not math.isfinite(r[f]) or r[f] <= 0 for f in ("wall", "t", "g", "p"))
@@ -82,12 +145,15 @@ def compare(rows, baseline="a", candidate="u"):
             raise ValueError("Missing MTP evidence")
         if not re.fullmatch("[0-9a-f]{64}", r["comparable_sha256"]):
             raise ValueError("Invalid output digest")
-        if suite in ("quality", "context") and type(r.get("ok")) is not bool:
+        if (
+            suite in ("quality", "context", "longdecode", "followup", "refcheck")
+            and type(r.get("ok")) is not bool
+        ):
             raise ValueError("Missing quality judgement")
-        if suite in ("held", "context", "recheck", "smoke"):
+        if suite in ("held", "context", "recheck", "smoke", "longdecode"):
             if r["finish"] != "length" or r["g"] != r["n"]:
                 raise ValueError("Unexpected generation length")
-        if suite in ("complete", "quality") and r["finish"] not in (
+        if suite in ("complete", "quality", "followup") and r["finish"] not in (
             "stop",
             "tool_calls",
         ):
@@ -124,7 +190,7 @@ def compare(rows, baseline="a", candidate="u"):
             seconds=round(sum(times), 5),
             p90_seconds=round(p90(times), 5),
             correct=sum(r["ok"] for r in side.values())
-            if suite in ("quality", "context")
+            if suite in ("quality", "context", "longdecode", "followup", "refcheck")
             else None,
         )
 
