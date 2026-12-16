@@ -2,9 +2,11 @@
 
 [![Offline checks](https://github.com/BigSwanNZ/qwen4-mac-lab/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/BigSwanNZ/qwen4-mac-lab/actions/workflows/checks.yml)
 
-[中文说明](README.zh-CN.md) · [Measurements](docs/results.md) · [Research plan](ROADMAP.md) · [Milestones](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones)
+[中文说明](README.zh-CN.md) · [Latest tests](docs/follow-up.md) · [Release measurements](docs/results.md) · [Research plan](ROADMAP.md) · [Milestones](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones)
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
+
+**Follow-up** · None of eight scheduling policies cleared the initial 3% speed gate. All 128 pairs matched. Retiling quantized attention projections changed fixed-budget decode speed by −0.014% across 16 further pairs. See [the follow-up](docs/follow-up.md) for the natural completions and controls.
 
 **First result** · Keep fixed MTP depth 3 on the tested setup. The experimental controller matched 71/71 paired greedy outputs across five groups, including repeats. Its median decode change on the same 16-pair screen went from **+0.94% to −3.85%** on a shared M3 Ultra. Both variants scored 23/30 on short tasks. [Inspect the measurements and limitations](docs/results.md).
 

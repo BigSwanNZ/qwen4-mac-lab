@@ -9,6 +9,10 @@
 | [v0.3](https://github.com/BigSwanNZ/qwen4-mac-lab/milestone/2) | [MoE dispatch](https://github.com/BigSwanNZ/qwen4-mac-lab/issues/3) and [sparse attention](https://github.com/BigSwanNZ/qwen4-mac-lab/issues/4) | Validate exact routing, hidden states, logits, cache positions and rollback. Repeat timing with instrumentation disabled. |
 | [v0.4](https://github.com/BigSwanNZ/qwen4-mac-lab/milestone/3) | [Independent reproduction](https://github.com/BigSwanNZ/qwen4-mac-lab/issues/5) | Freeze candidates, test unseen tasks, repeat sampling, inspect answer quality blind and reproduce on another Mac. |
 
+## Current evidence
+
+[Eight-policy screening and the projection-tile audit](docs/follow-up.md) left the fixed depth 3 configuration in place. No policy cleared the first gate. Changing the tile width alone did not speed up complete answers. The next controlled comparisons are the engine-version crossover and MoE dispatch. Keep the mask prototype separate because the deployed compatibility implementation already skips that operation for short prefixes.
+
 ## Automated decision process
 
 1. Compare each of eight policies with fixed depth 3 on eight prompts in forward and reverse order. Require identical normalized outputs, a median paired generation gain of at least 3%, at least 10/16 wins and no more than 5% extra p90 wall time.

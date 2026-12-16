@@ -1,10 +1,12 @@
 # Qwen4 Mac Lab
 
-[实测数据](docs/results.md) · [技术路线](ROADMAP.md) · [任务进度](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones) · [English](README.md)
+[最新一轮数据](docs/follow-up.md) · [首版数据](docs/results.md) · [技术路线](ROADMAP.md) · [任务进度](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones) · [English](README.md)
 
 项目研究 Apple 芯片上的 Qwen4 单请求推理。目标是在保持权重、采样方式和主模型验证逻辑不变的条件下，缩短用户等到完整正确答案的时间。
 
 **当前建议保留固定草稿深度 3。** 在一台有其他计算任务的 M3 Ultra 上，自适应策略与基线的 71 对贪心输出都一致，其中含重复题。两轮固定长度实验的配对提速中位数分别为 +0.94% 和 −3.85%。30 道短题两边都答对 23 道。样本一致无法保证所有任务质量不变。
+
+八种调度策略首轮共核对 128 对请求，输出全部一致。最高生成提速为 2.657%，未达到 3% 的预设门槛。单独改变 Metal 投影的分块参数，固定长度组的中位变化为 −0.014%，16 次里有 8 次更快。
 
 ## 先复算，再跑模型
 

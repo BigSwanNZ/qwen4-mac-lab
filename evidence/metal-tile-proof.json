@@ -1,0 +1,198 @@
+[
+  {
+    "suite": "proof",
+    "name": "zh",
+    "prompt": 69,
+    "probes": [
+      {
+        "cycle": 2,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 80
+      },
+      {
+        "cycle": 9,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 94
+      },
+      {
+        "cycle": 16,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 106
+      },
+      {
+        "cycle": 23,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 116
+      },
+      {
+        "cycle": 30,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 129
+      },
+      {
+        "cycle": 37,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 144
+      },
+      {
+        "cycle": 44,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 159
+      },
+      {
+        "cycle": 51,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 171
+      },
+      {
+        "cycle": 58,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 184
+      },
+      {
+        "cycle": 65,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 200
+      },
+      {
+        "cycle": 72,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 216
+      },
+      {
+        "cycle": 79,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 230
+      }
+    ]
+  },
+  {
+    "suite": "proof",
+    "name": "context71",
+    "prompt": 1994,
+    "probes": [
+      {
+        "cycle": 2,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 2007
+      },
+      {
+        "cycle": 9,
+        "equal": true,
+        "arrays": 104,
+        "hits": 20,
+        "max_key": 2045
+      },
+      {
+        "cycle": 16,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 23,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 30,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 37,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 44,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      }
+    ]
+  },
+  {
+    "suite": "proof",
+    "name": "context390",
+    "prompt": 10607,
+    "probes": [
+      {
+        "cycle": 2,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 9,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 23,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 30,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 37,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      },
+      {
+        "cycle": 44,
+        "equal": true,
+        "arrays": 104,
+        "hits": 0,
+        "max_key": null
+      }
+    ]
+  }
+]
