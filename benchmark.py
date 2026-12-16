@@ -19,6 +19,7 @@ import re
 from schedule_qwen4 import POLICIES
 from cases import (
     coding_series,
+    cold_document,
     code_contract,
     followup,
     series,
@@ -40,7 +41,7 @@ HEADS = {
 }
 
 RC_VARIANTS = frozenset("efivwzyn")
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynltp")
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynltpoq")
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -166,6 +167,8 @@ def one(k, task, n, rep, greedy=True):
     if k in HEADS:
         y["draft_head"] = HEADS[k]
         y["draft_active"] = ("LAB_DRAFT_HEAD=" + HEADS[k]) in s
+    if k in "aq" and "LAB_PREFILL_SIZE=" in s:
+        y["steps"] = list(map(int, re.findall(r"LAB_PREFILL_SIZE=(\d+)", s)))
     if k == "g":
         y["graph_active"] = "LAB_MOE_COMPILED" in s
     if k == "m":
@@ -214,6 +217,18 @@ def worker(k):
         import moe_graph
 
         moe_graph.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if os.environ.get("Q4_COLD") in ("cold", "coldproof", "boundary"):
+        import prefill_schedule
+
+        prefill_schedule.install(
+            k == "q",
+            os.environ["Q4_COLD"] != "cold",
+            os.environ["Q4_COLD"] == "boundary",
+        )
+    if k == "o":
+        import prefill_probe
+
+        prefill_probe.install()
     if k == "p":
         import moe_probe
 
@@ -225,7 +240,7 @@ def worker(k):
     main()
 
 
-def launch(k, children, proof=False):
+def launch(k, children, proof=False, cold=""):
     root = ROOT / k
     root.mkdir()
     (root / "models").mkdir()
@@ -242,6 +257,8 @@ def launch(k, children, proof=False):
         "m": 3,
         "x": 3,
         "p": 3,
+        "o": 3,
+        "q": 3,
         "g": 3,
         **dict.fromkeys(HEADS, 3),
         "r": 3,
@@ -286,6 +303,7 @@ def launch(k, children, proof=False):
             if k in os.environ
         },
         "Q4_POLICY": POLICY,
+        "Q4_COLD": cold,
         "Q4_TILE_PROOF": "1" if proof else "0",
         "HOME": str(root),
         "TMPDIR": str(root),
@@ -346,6 +364,36 @@ def launch(k, children, proof=False):
 
 
 def run(suite, ks):
+    if suite in ("prefill", "cold", "coldproof"):
+        observe = suite != "cold"
+        lengths = (1200,) if suite == "coldproof" else (390, 1200, 2400)
+        for j, n in enumerate(lengths):
+            task, expected = cold_document(n)
+            for rep in range(1 if observe else 2):
+                for k in ks if (rep + j) % 2 == 0 else ks[::-1]:
+                    if observe:
+                        P(k, "prefill-log").write_text("")
+                        P(k, "prefill-on").touch()
+                    row = one(k, task, 192, rep)
+                    row["ok"] = (
+                        row["msg"].get("content") or ""
+                    ).strip().splitlines() == expected
+                    if observe:
+                        P(k, "prefill-on").unlink()
+                        row["chunks"] = [
+                            json.loads(line)
+                            for line in P(k, "prefill-log").read_text().splitlines()
+                        ]
+                        boundary_path = P(k, "boundary-log")
+                        if boundary_path.exists():
+                            row["boundary"] = [
+                                json.loads(line)
+                                for line in boundary_path.read_text().splitlines()
+                            ]
+                        if not row["chunks"]:
+                            raise RuntimeError("No prefill recorded")
+                    record(suite, row)
+        return
     if suite == "moe":
         marker = P("p/probe-moe")
         marker.touch()
@@ -582,6 +630,9 @@ def benchmark():
             "audit",
             "proof",
             "moe",
+            "prefill",
+            "cold",
+            "coldproof",
             "recheck",
             "smoke",
             "held",
@@ -601,7 +652,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, l/t: disk/hot cache, g: compiled MoE, p: replay MoE",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -626,7 +677,14 @@ def benchmark():
         help="Fetch the digest-pinned RC2 wheel for RC variants",
     )
     parser.add_argument("--policy", choices=tuple(POLICIES), default="balanced")
+    parser.add_argument(
+        "--boundary",
+        action="store_true",
+        help="On coldproof, also hash GDN, MoE and QSA sublayers around the first step boundary",
+    )
     args = parser.parse_args()
+    if args.boundary and args.suite != "coldproof":
+        parser.error("Use --boundary only with --suite coldproof")
     if not args.allow_model_code:
         parser.error(
             "Review the checkpoint, then pass --allow-model-code to use its tokenizer"
@@ -641,6 +699,9 @@ def benchmark():
     ks = args.variants or {
         "profile": "x",
         "moe": "p",
+        "prefill": "o",
+        "cold": "aq",
+        "coldproof": "aq",
         "proof": "m",
         "screen": "abcd",
         "smoke": "au",
@@ -653,6 +714,10 @@ def benchmark():
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
         or (set(ks) & set("ryn") and args.suite not in ("series", "refcheck", "local"))
+        or ("q" in ks and args.suite not in ("cold", "coldproof"))
+        or (args.suite in ("cold", "coldproof") and ks != "aq")
+        or ("o" in ks) != (args.suite == "prefill")
+        or (args.suite == "prefill" and ks != "o")
         or ("p" in ks) != (args.suite == "moe")
         or (args.suite == "moe" and ks != "p")
         or ("x" in ks) != (args.suite == "profile")
@@ -705,9 +770,12 @@ def execute(ks, args):
         with zipfile.ZipFile(whl) as z:
             z.extractall(ROOT / "rc")
     children = []
+    cold = args.suite if args.suite in ("cold", "coldproof") else ""
+    if args.boundary:
+        cold = "boundary"
     try:
         for k in ks:
-            launch(k, children, proof=args.suite == "proof")
+            launch(k, children, proof=args.suite == "proof", cold=cold)
         if args.suite == "local":
             local_batch(ks, args.prompts)
         elif args.suite == "audit":

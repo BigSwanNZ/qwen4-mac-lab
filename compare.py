@@ -11,6 +11,7 @@ from pathlib import Path
 from benchmark import INDEX, HEADS, jobs
 from cases import (
     coding_series,
+    cold_document,
     followup,
     series,
     OPEN,
@@ -19,6 +20,11 @@ from cases import (
     longjob,
 )
 from schedule_qwen4 import POLICIES
+from prefill_report import boundary_summary, check_timing, compare_proof
+
+SCORED = frozenset(
+    ("quality", "context", "longdecode", "followup", "refcheck", "cold", "coldproof")
+)
 
 
 def digest(task):
@@ -35,6 +41,10 @@ def design(suite):
         tasks, limit, reps = COMPLETE, 2048, 1
     elif suite == "quality":
         tasks, limit, reps = [q for q, _ in quality_cases()], 128, 1
+    elif suite in ("cold", "coldproof"):
+        proof = suite == "coldproof"
+        tasks = [cold_document(n)[0] for n in ((1200,) if proof else (390, 1200, 2400))]
+        limit, reps = 192, 1 if proof else 2
     elif suite == "followup":
         tasks, limit, reps = (
             [followup(n, i)[0] for n in (390, 1200) for i in range(4)],
@@ -64,7 +74,7 @@ def p90(items):
 
 def compare(rows, baseline="a", candidate="u"):
     if baseline == candidate or not {baseline, candidate} <= set(
-        "abcdefgiumrynlt"
+        "abcdefgiumrynltq"
     ) | set(HEADS):
         raise ValueError("Choose two different supported variants")
     if not rows or len({r["suite"] for r in rows}) != 1:
@@ -83,6 +93,10 @@ def compare(rows, baseline="a", candidate="u"):
             "greedy"
         ] is not True:
             raise ValueError("Case or generation settings changed")
+        if suite == "cold":
+            check_timing(r)
+        if r["k"] == "q" and suite not in ("cold", "coldproof"):
+            raise ValueError("Wide step outside cold trial")
         if suite in ("series", "refcheck"):
             if r.get("changed_input_present") is not True or r["finish"] != "stop":
                 raise ValueError("Incomplete or stale answer on a changed job")
@@ -145,15 +159,14 @@ def compare(rows, baseline="a", candidate="u"):
             raise ValueError("Missing MTP evidence")
         if not re.fullmatch("[0-9a-f]{64}", r["comparable_sha256"]):
             raise ValueError("Invalid output digest")
-        if (
-            suite in ("quality", "context", "longdecode", "followup", "refcheck")
-            and type(r.get("ok")) is not bool
-        ):
+        if suite in SCORED and type(r.get("ok")) is not bool:
             raise ValueError("Missing quality judgement")
         if suite in ("held", "context", "recheck", "smoke", "longdecode"):
             if r["finish"] != "length" or r["g"] != r["n"]:
                 raise ValueError("Unexpected generation length")
-        if suite in ("complete", "quality", "followup") and r["finish"] not in (
+        if suite in ("complete", "quality", "followup", "cold", "coldproof") and r[
+            "finish"
+        ] not in (
             "stop",
             "tool_calls",
         ):
@@ -189,17 +202,30 @@ def compare(rows, baseline="a", candidate="u"):
             policy=next(iter(side.values()))["policy"],
             seconds=round(sum(times), 5),
             p90_seconds=round(p90(times), 5),
-            correct=sum(r["ok"] for r in side.values())
-            if suite in ("quality", "context", "longdecode", "followup", "refcheck")
-            else None,
+            correct=sum(r["ok"] for r in side.values()) if suite in SCORED else None,
         )
 
+    internal = compare_proof(rows) if suite == "coldproof" else None
+    if internal is not None and any("boundary" in r for r in rows):
+        observations = boundary_summary(rows)
+        internal["boundary_match"] = all(
+            all(pair) for values in observations.values() for pair in values
+        )
     return dict(
         suite=suite,
         baseline=baseline,
         candidate=candidate,
         pairs=len(a),
-        parity=not mismatches and not regressions,
+        parity=not mismatches
+        and not regressions
+        and (
+            internal is None
+            or (
+                internal["equal"] == internal["checked"]
+                and internal.get("boundary_match", True)
+            )
+        ),
+        **({"internal": internal} if internal else {}),
         mismatches=mismatches,
         new_errors=regressions,
         results={k: summary(v) for k, v in sides.items()},

@@ -304,3 +304,17 @@ def code_contract(source, expected):
         for n in ast.walk(tree)
     )
     return has_default and tests >= 4
+
+
+def cold_document(rows):
+    """Identical document prefix across lengths, new question after all records."""
+    data = document(rows)
+    chosen = (23, rows // 2 - 7, rows - 13)
+    content = (
+        "仓位验收清单\n"
+        + "\n".join(data)
+        + "\n仅按给定次序逐字列出仓位 "
+        + "、".join(f"{i:04d}" for i in chosen)
+        + " 对应的三条完整记录，每行一条，不加说明或代码围栏。"
+    )
+    return (f"cold{rows}", content, False), [data[i - 1] for i in chosen]

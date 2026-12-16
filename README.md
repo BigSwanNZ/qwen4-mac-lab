@@ -2,9 +2,11 @@
 
 [![Offline checks](https://github.com/BigSwanNZ/qwen4-mac-lab/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/BigSwanNZ/qwen4-mac-lab/actions/workflows/checks.yml)
 
-[中文说明](README.zh-CN.md) · [Latest tests](docs/second-cycle.md) · [Scheduling and tiles](docs/follow-up.md) · [Release measurements](docs/results.md) · [Research plan](ROADMAP.md) · [Milestones](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones)
+[中文说明](README.zh-CN.md) · [Cold prefill](docs/cold-prefill.md) · [Reference drafts](docs/second-cycle.md) · [Scheduling and tiles](docs/follow-up.md) · [Release measurements](docs/results.md) · [Research plan](ROADMAP.md) · [Milestones](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones)
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
+
+**Cold prefill** · An 8,192-token step saved 0.97% of total request time and changed internal attention outputs despite six matching answer pairs. The first observed divergence occurred in the second gated delta network. Keep the 4,096-token baseline. [Reproduce the traces and integrity checks](docs/cold-prefill.md).
 
 **Reference drafts** · In two new synthetic code series the RC plus reference proposals improved median paired decode by 17.92% over the installed control and reduced total request time from 33.47 to 29.07 s. Against the same RC without references the improvements were 11.41% and 8.37%. All eight normalized responses matched. Changing numeric tables regressed. [Run a private batch or inspect every comparison](docs/second-cycle.md).
 
@@ -22,6 +24,7 @@ cd qwen4-mac-lab
 python3 -B -m unittest discover -s tests -v
 python3 -B verify_snapshot.py
 python3 -B experiments.py
+python3 -B prefill_report.py
 python3 -B profile_report.py evidence/verifier-trace.ndjson
 ```
 

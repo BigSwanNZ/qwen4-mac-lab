@@ -1,8 +1,10 @@
 # Qwen4 Mac Lab
 
-[最新一轮数据](docs/second-cycle.md) · [调度实验](docs/follow-up.md) · [首版数据](docs/results.md) · [技术路线](ROADMAP.md) · [任务进度](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones) · [English](README.md)
+[长文首字实测](docs/cold-prefill.md) · [参考草稿](docs/second-cycle.md) · [调度实验](docs/follow-up.md) · [首版数据](docs/results.md) · [技术路线](ROADMAP.md) · [任务进度](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones) · [English](README.md)
 
 项目研究 Apple 芯片上的 Qwen4 单请求推理。目标是在保持权重、采样方式和主模型验证逻辑不变的条件下，缩短用户等到完整正确答案的时间。
+
+**长文预填充分块保留 4,096。** 扩至 8,192 后，6 对检索请求的最终答案全部一致，总时间仅减少 0.97%。两次内部检查都发现中间结果有差异，最早观测到的位置在第二个门控增量网络。该实验方案已排除。
 
 **连续生成相似代码时，参考草稿可以减少验证次数。** 两组新任务共 8 次请求，包含首份代码。候选引擎加参考草稿相对现用基线的配对生成速度中位数提高 17.92%，总耗时从 33.47 秒降至 29.07 秒。固定同一候选引擎后，参考草稿本身对应 11.41% 和 8.37% 的收益。8 次请求的输出都一致。频繁变化的数字表格反而变慢。[本地试用方法和完整对照](docs/second-cycle.md)包含独立运行入口、回退方法、负结果和适用范围。
 
@@ -20,6 +22,7 @@ cd qwen4-mac-lab
 python3 -B -m unittest discover -s tests -v
 python3 -B verify_snapshot.py
 python3 -B experiments.py
+python3 -B prefill_report.py
 python3 -B profile_report.py evidence/verifier-trace.ndjson
 ```
 
