@@ -43,7 +43,7 @@ def p90(items):
 
 
 def compare(rows, baseline="a", candidate="u"):
-    if baseline == candidate or not {baseline, candidate} <= set("abcdefiu"):
+    if baseline == candidate or not {baseline, candidate} <= set("abcdefium"):
         raise ValueError("Choose two different supported variants")
     if not rows or len({r["suite"] for r in rows}) != 1:
         raise ValueError("Pass exactly one non-empty suite")
@@ -61,6 +61,16 @@ def compare(rows, baseline="a", candidate="u"):
             "greedy"
         ] is not True:
             raise ValueError("Case or generation settings changed")
+        if r["k"] == "m":
+            if type(r.get("mask_active")) is not bool:
+                raise ValueError("Missing mask activation evidence")
+            if (
+                suite in ("smoke", "held", "complete", "recheck")
+                and not r["mask_active"]
+            ):
+                raise ValueError("Expected Metal path did not execute")
+            if suite == "context" and r["mask_active"]:
+                raise ValueError("Unexpected Metal mask in a long context")
         if r["cached"] != 0 or r["checkpoint_index"] != INDEX:
             raise ValueError("Prefix hit or different checkpoint index")
         if (
@@ -145,14 +155,38 @@ def screen(summary):
     )
 
 
+def audit(rows, baseline="a", candidate="u"):
+    suites = ("held", "quality", "complete", "context")
+    if {r["suite"] for r in rows} != set(suites):
+        raise ValueError("Expected a complete four-suite audit")
+    summaries = [
+        compare([row for row in rows if row["suite"] == suite], baseline, candidate)
+        for suite in suites
+    ]
+    for key in (baseline, candidate):
+        if len({group["results"][key]["policy"] for group in summaries}) != 1:
+            raise ValueError("Scheduler policy changed across suites")
+    return {
+        "pairs": sum(s["pairs"] for s in summaries),
+        "parity": all(s["parity"] for s in summaries),
+        "groups": summaries,
+    }
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("input", type=Path)
     p.add_argument("--baseline", default="a")
     p.add_argument("--candidate", default="u")
+    p.add_argument(
+        "--audit",
+        action="store_true",
+        help="Check all four deterministic audit suites together",
+    )
     args = p.parse_args()
     try:
-        out = compare(
+        check = audit if args.audit else compare
+        out = check(
             [
                 json.loads(line)
                 for line in args.input.read_text().splitlines()

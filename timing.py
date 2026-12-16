@@ -3,7 +3,7 @@
 import json
 import traceback
 import time
-import copy
+from replay_cache import copy_cache
 import random
 import collections
 import pathlib
@@ -116,25 +116,7 @@ def replay(m, inputs, cache, *args, **kw):
             tests.extend(xs)
         for selecting in tests:
             sinks.clear()
-            from mlx import nn
-
-            memo = {}
-            seen = set()
-
-            def share(v):
-                if id(v) in seen:
-                    return
-                seen.add(id(v))
-                if isinstance(v, nn.Module) or callable(v):
-                    memo[id(v)] = v
-                elif isinstance(v, (list, tuple, dict)):
-                    for w in v.values() if isinstance(v, dict) else v:
-                        share(w)
-                elif hasattr(v, "__dict__"):
-                    share(v.__dict__)
-
-            share(cache)
-            cc = copy.deepcopy(cache, memo)
+            cc = copy_cache(cache)
             mx.eval(inputs, [c.state for c in cc])
             mx.synchronize()
             t = clock()

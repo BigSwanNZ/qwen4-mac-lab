@@ -133,6 +133,8 @@ def one(k, task, n, rep, greedy=True):
         cached=u.get("prompt_tokens_details", {}).get("cached_tokens", 0),
         msg=msg,
     )
+    if k == "m":
+        y["mask_active"] = "Q4_LAB_MASK_ACTIVE=metal" in s
     return y
 
 
@@ -161,6 +163,10 @@ def worker(k):
         import schedule_qwen4
 
         schedule_qwen4.install(os.environ["Q4_POLICY"])
+    if k == "m":
+        import qsa_mask
+
+        qsa_mask.install(proof=os.environ.get("Q4_MASK_PROOF") == "1")
     if k == "x":
         import timing
 
@@ -168,12 +174,23 @@ def worker(k):
     main()
 
 
-def launch(k, children):
+def launch(k, children, proof=False):
     root = ROOT / k
     root.mkdir()
     (root / "models").mkdir()
     (root / "models" / model).symlink_to(MODEL_DIR, target_is_directory=True)
-    dep = {"a": 3, "b": 2, "c": 1, "d": None, "e": 3, "f": 2, "u": 3, "i": 3, "x": 3}[k]
+    dep = {
+        "a": 3,
+        "b": 2,
+        "c": 1,
+        "d": None,
+        "e": 3,
+        "f": 2,
+        "u": 3,
+        "i": 3,
+        "m": 3,
+        "x": 3,
+    }[k]
     cfg = dict(
         max_context_window=131072,
         temperature=1.0,
@@ -210,6 +227,7 @@ def launch(k, children):
             if k in os.environ
         },
         "Q4_POLICY": POLICY,
+        "Q4_MASK_PROOF": "1" if proof else "0",
         "HOME": str(root),
         "TMPDIR": str(root),
         "TMP": str(root),
@@ -258,6 +276,22 @@ def launch(k, children):
 
 
 def run(suite, ks):
+    if suite == "proof":
+        from mask_proof import check_records
+
+        path = P("m/proof.jsonl")
+        for task in (jobs[0], longjob(71), longjob(390)):
+            path.write_text("")
+            row = one("m", task, 160, 0)
+            probes = [json.loads(line) for line in path.read_text().splitlines()]
+            check_records(task[0], probes)
+            print(
+                json.dumps(
+                    dict(suite=suite, name=task[0], prompt=row["p"], probes=probes)
+                ),
+                flush=True,
+            )
+        return
     if suite == "profile":
         flag = P("x/measure")
         traces = P("x/measured.jsonl")
@@ -283,6 +317,8 @@ def run(suite, ks):
     orders = ["aeiu", "eiau", "iuae", "ieua", "euai", "auie"]
 
     def order(base):
+        if "m" in ks and "u" not in ks:
+            base = base.replace("u", "m")
         return "".join(k for k in base if k in ks) + "".join(
             k for k in ks if k not in base
         )
@@ -346,6 +382,8 @@ def benchmark():
         "--suite",
         choices=[
             "complete",
+            "audit",
+            "proof",
             "recheck",
             "smoke",
             "held",
@@ -360,7 +398,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal mask",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -399,6 +437,7 @@ def benchmark():
         args.wheel = args.wheel.expanduser().resolve()
     ks = args.variants or {
         "profile": "x",
+        "proof": "m",
         "screen": "abcd",
         "smoke": "au",
         "held": "au",
@@ -407,9 +446,10 @@ def benchmark():
         not ks
         or len(set(ks)) != len(ks)
         or len(ks) > 4
-        or set(ks) - set("abcdefiux")
+        or set(ks) - set("abcdefiumx")
         or ("x" in ks) != (args.suite == "profile")
         or ("x" in ks and ks != "x")
+        or (args.suite == "proof" and ks != "m")
     ):
         parser.error("Invalid variant list")
     if set(ks) & set("efi") and not (args.wheel or args.download_rc):
@@ -455,8 +495,12 @@ def execute(ks, args):
     children = []
     try:
         for k in ks:
-            launch(k, children)
-        run(args.suite, ks)
+            launch(k, children, proof=args.suite == "proof")
+        if args.suite == "audit":
+            for suite in ("held", "quality", "complete", "context"):
+                run(suite, ks)
+        else:
+            run(args.suite, ks)
     finally:
         for child in children:
             if child.poll() is None:
@@ -470,7 +514,7 @@ def execute(ks, args):
 
 
 if __name__ == "__main__":
-    if os.environ.get("Q4_TEMP_WORKER") in tuple("abcdefiux") and sys.argv[1:2] == [
+    if os.environ.get("Q4_TEMP_WORKER") in tuple("abcdefiumx") and sys.argv[1:2] == [
         "serve"
     ]:
         worker(os.environ["Q4_TEMP_WORKER"])

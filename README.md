@@ -1,5 +1,7 @@
 # Qwen4 Mac Lab
 
+[![Offline checks](https://github.com/BigSwanNZ/qwen4-mac-lab/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/BigSwanNZ/qwen4-mac-lab/actions/workflows/checks.yml)
+
 [中文说明](README.zh-CN.md) · [Measurements](docs/results.md) · [Research plan](ROADMAP.md) · [Milestones](https://github.com/BigSwanNZ/qwen4-mac-lab/milestones)
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
@@ -41,6 +43,7 @@ Workers bind temporarily to loopback with separate local configuration and no pe
 |---|---|
 | `a`, `b`, `c` | oMLX 0.8.5, fixed MTP depths 3, 2, 1 |
 | `d` | oMLX 0.8.5, built-in adaptive depth up to 3 |
+| `m` | oMLX 0.8.5, depth 3, [experimental Metal mask for short contexts](docs/metal-mask.md) |
 | `u` | oMLX 0.8.5 with an experimental request-local depth policy |
 | `e`, `f`, `i` | Optional oMLX 0.8.6rc2, depth 3, depth 2, or policy |
 
