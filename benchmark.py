@@ -45,7 +45,8 @@ HEADS = {
 }
 
 RC_VARIANTS = frozenset("efivwzyn")
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqP")
+DIAGNOSTICS = {"gdn": "D", "latency": "L", "ceiling": "U"}
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqP") | frozenset(DIAGNOSTICS.values())
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -254,6 +255,18 @@ def worker(k):
         import expert_path
 
         expert_path.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "U":
+        import head_cost
+
+        head_cost.install()
+    if k == "L":
+        import latency_probe
+
+        latency_probe.install()
+    if k == "D":
+        import gdn_probe
+
+        gdn_probe.install()
     if k == "p":
         import moe_probe
 
@@ -283,6 +296,7 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         "x": 3,
         "p": 3,
         "P": 3,
+        **dict.fromkeys(DIAGNOSTICS.values(), 3),
         "o": 3,
         "q": 3,
         "g": 3,
@@ -395,6 +409,16 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         (root / "reference-mode").write_text("read-sample")
 
 
+def score_probe(row, answer):
+    if answer:
+        content = row["msg"].get("content") or ""
+        row["ok"] = (
+            content.strip().splitlines() == answer
+            if row["name"] == "racks"
+            else all(line in content for line in answer)
+        )
+
+
 def run(suite, ks, reuse_round=0):
     if suite in ("prefill", "cold", "coldproof"):
         observe = suite != "cold"
@@ -426,24 +450,49 @@ def run(suite, ks, reuse_round=0):
                             raise RuntimeError("No prefill recorded")
                     record(suite, row)
         return
-    if suite == "reuse":
-        marker = P("p/probe-moe")
-        path = P("p/moe-results")
-        marker.write_text(f"reuse-{reuse_round}")
+    if suite in ("latency", "ceiling"):
+        from latency_probe import order
+        from head_cost import plan
+
+        marker = P(ks, "probe-" + suite)
+        path = P(ks, suite + "-results")
+        tasks = list(reuse_jobs(jobs))
+        if suite == "latency":
+            attempts = (
+                (job, mode, rep)
+                for rep in range(2)
+                for j, job in enumerate(tasks)
+                for mode in order(j, rep)
+            )
+        else:
+            attempts = ((job, mode, rep) for job in tasks for mode, rep in plan())
+        try:
+            for (task, limit, answer), mode, rep in attempts:
+                marker.write_text(mode)
+                path.unlink(missing_ok=True)
+                row = one(ks, task, limit, rep)
+                trace = json.loads(path.read_text())
+                if trace["mode"] != mode:
+                    raise RuntimeError("Diagnostic mode mismatch")
+                row.update(trace)
+                score_probe(row, answer)
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite in ("reuse", "gdn"):
+        tag = "moe" if suite == "reuse" else "gdn"
+        marker = P(ks, "probe-" + tag)
+        path = P(ks, tag + "-results")
+        marker.write_text(f"reuse-{reuse_round}" if suite == "reuse" else "gdn")
         try:
             for task, limit, answer in reuse_jobs(jobs):
                 path.write_text("")
-                row = one("p", task, limit, reuse_round)
+                row = one(ks, task, limit, reuse_round)
                 row["records"] = [
                     json.loads(line) for line in path.read_text().splitlines()
                 ]
-                if answer:
-                    content = row["msg"].get("content") or ""
-                    row["ok"] = (
-                        content.strip().splitlines() == answer
-                        if task[0] == "racks"
-                        else all(line in content for line in answer)
-                    )
+                score_probe(row, answer)
                 record(suite, row)
         finally:
             marker.unlink(missing_ok=True)
@@ -710,6 +759,7 @@ def benchmark():
             "proof",
             "moe",
             "reuse",
+            *DIAGNOSTICS,
             "prefill",
             "cold",
             "coldproof",
@@ -735,7 +785,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -810,6 +860,7 @@ def benchmark():
         "profile": "x",
         "moe": "p",
         "reuse": "p",
+        **DIAGNOSTICS,
         "prefill": "o",
         "cold": "aq",
         "coldproof": "aq",
@@ -841,6 +892,10 @@ def benchmark():
         or (args.suite == "prefill" and ks != "o")
         or ("p" in ks) != (args.suite in ("moe", "reuse"))
         or (args.suite in ("moe", "reuse") and ks != "p")
+        or (args.suite in DIAGNOSTICS and ks != DIAGNOSTICS[args.suite])
+        or (
+            args.suite not in DIAGNOSTICS and set(ks).intersection(DIAGNOSTICS.values())
+        )
         or ("x" in ks) != (args.suite == "profile")
         or ("x" in ks and ks != "x")
         or (args.suite == "proof" and ks not in ("m", "g", "P"))
