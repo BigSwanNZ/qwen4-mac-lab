@@ -6,6 +6,8 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[Cold projections and deeper drafts](docs/bulk-and-depth.md)** · Across 402 starts after full accepts, three more drafts added 9.92 ms per paired chain. Even perfect hindsight produced an estimated 5.10% median local gain. The prefill probe found most of the expert and recurrent block time in projections. Keep the original kernels and depth three.
+
 **[Joint cycle and new Metal kernels](docs/joint-cost.md)** · Sharing Q8 hyper-connection weights across two rows improved median paired decode by 1.07% and cut total time by 0.80%. All 12 deterministic pairs matched. The first short request slowed down. At 35,598 input tokens, experts and gated delta networks together accounted for about 59% of synchronized cold prefill. Keep the installed path.
 
 **[Second draft and expert costs](docs/branch-budget.md)** · Of 902 alternative continuations, 87 added progress. Free alternatives would raise median local progress by 1.09% at the same starting positions. Replaying exact precomputed gate/up results saved 2.57 ms per target call, below the estimated 3.36 ms needed. These are diagnostics. Keep fixed depth 3.
@@ -40,6 +42,7 @@ python3 -B reference_report.py
 python3 -B reuse_report.py
 python3 -B rollback_report.py
 python3 -B joint_report.py
+python3 -B bulk_report.py
 python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py

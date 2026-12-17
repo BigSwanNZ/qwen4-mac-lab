@@ -56,6 +56,9 @@ DIAGNOSTICS = {
     "joint": "J",
     "hcrows": "H",
     "coldmap": "Y",
+    "bulk": "K",
+    "depthcost": "E",
+    "depthflip": "F",
     "ranktrace": "T",
     "rank": "R",
 }
@@ -253,6 +256,10 @@ def worker(k):
         import moe_graph
 
         moe_graph.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "K":
+        import bulk_probe
+
+        bulk_probe.install()
     if k == "Y":
         import cold_map
 
@@ -265,11 +272,14 @@ def worker(k):
         import sparse_path
 
         sparse_path.install()
-    if k in ("T", "R", "B", "J", "H"):
+    if k in ("T", "R", "B", "J", "H", "E", "F"):
         import branch_probe
 
         branch_probe.install(
-            k == "R", budget=k == "B", joint=k if k in ("H", "J") else None
+            k == "R",
+            deep=k if k in ("E", "F") else None,
+            budget=k == "B",
+            joint=k if k in ("H", "J") else None,
         )
     if k == "S":
         import sparse_probe
@@ -462,6 +472,11 @@ def score_probe(row, answer):
 
 
 def run(suite, ks, reuse_round=0):
+    if suite == "bulk":
+        import bulk_probe
+
+        bulk_probe.run(ks, one, record)
+        return
     if suite == "coldmap":
         import cold_map
 
@@ -498,7 +513,16 @@ def run(suite, ks, reuse_round=0):
         finally:
             marker.unlink(missing_ok=True)
         return
-    if suite in ("rankbase", "ranktrace", "rank", "moebudget", "joint", "hcrows"):
+    if suite in (
+        "rankbase",
+        "ranktrace",
+        "rank",
+        "moebudget",
+        "joint",
+        "hcrows",
+        "depthcost",
+        "depthflip",
+    ):
         from branch_cases import jobs as rank_jobs, score, secondary_check
 
         marker = P(ks, "rank-on")
@@ -933,7 +957,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."

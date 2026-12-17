@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 
-def install(probe, *, budget=False, joint=None):
+def install(probe, *, budget=False, joint=None, deep=None):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
     if joint:
@@ -23,6 +23,10 @@ def install(probe, *, budget=False, joint=None):
     finish = bg._log_mtp_stats
     targets = bg._greedy_targets
     active = ContextVar("rank_window", default=None)
+    if deep:
+        import depth_probe
+
+        depth_probe.watch(bg, active)
     marker = Path("rank-on")
 
     @wraps(targets)
@@ -61,7 +65,11 @@ def install(probe, *, budget=False, joint=None):
         copied = bool(state.copy_drafts)
         prev = stats.accepts + stats.copy_accepted
         anchor, proposed = state.next_main, state.drafts
-        details = {}
+        details = (
+            depth_probe.measure(bg, batch, state, windows, reverse=deep == "F")
+            if deep
+            else {}
+        )
         if probe:
             details = replay.prepare(bg, batch, state, len(windows))
         if budget:
@@ -107,6 +115,8 @@ def install(probe, *, budget=False, joint=None):
                 copies=int(stats.copy_cycles),
                 rejections=int(stats.rejects),
             )
+            if deep:
+                result["depth"] = depth_probe.summarize(windows)
             if probe:
                 result.update(replay.summarize(windows))
             if budget:

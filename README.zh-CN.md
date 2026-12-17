@@ -4,6 +4,8 @@
 
 项目研究 Apple 芯片上的 Qwen4 单请求推理。目标是在保持权重、采样方式和主模型验证逻辑不变的条件下，缩短用户等到完整正确答案的时间。
 
+**[长文投影与加深草稿实验](docs/bulk-and-depth.md)** 在 402 个实际起点上，将草稿从 3 个增至 6 个，每次连同后续验证多花约 9.92 毫秒。即使事后挑选最有利的起点，估算的局部生成速度中位增幅也只有 5.10%。长文实测显示，专家层和门控增量网络的主要耗时集中在矩阵投影。保留原内核和固定深度 3。
+
 **[整轮验证与新 Metal 内核](docs/joint-cost.md)** 让两行验证共用超连接层的 Q8 权重后，12 对确定性回答全部匹配，配对生成速度中位数提高 1.07%，总耗时减少 0.80%。首次短题反而更慢，保留原版。另测 35,598 词元长文，首字用去 13.40 秒。同步分段测量显示，专家层和门控增量网络合计占预填充时间约 59%。
 
 **[第二条草稿与专家层耗时](docs/branch-budget.md)** 在 902 次尝试中，第二条草稿只有 87 次能多确认词元。即使计算免费，固定起点下每题局部进度的增幅中位数也只有 1.09%。回放预先算好的 40 层门控和上投影结果，每次验证节省 2.57 毫秒，低于目标所需的约 3.36 毫秒。继续保留固定深度 3。
@@ -38,6 +40,7 @@ python3 -B reference_report.py
 python3 -B reuse_report.py
 python3 -B rollback_report.py
 python3 -B joint_report.py
+python3 -B bulk_report.py
 python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py
