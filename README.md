@@ -6,6 +6,8 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[Grouped sparse verification](docs/sparse-verification.md)** · Grouping Metal launches preserved all 52 deterministic pairs. Across the 12 pairs that exercised sparse attention in the dedicated trial, median paired generation speed rose 1.20% while total time increased 0.37%. First use lost 8.40% and the repeat gained 3.07%. Keep the stock path.
+
 **[Draft and rollback costs](docs/dependent-cycles.md)** · A diagnostic that precomputed the same proposals increased median paired generation rate by 20.68% in 16 pairs. The only natural-stop task took 13.26% less time. This requires a prior run of the same input. Eager recurrent state recording also failed to justify integration. The next experiments target sparse attention and verified progress per call.
 
 **[Metal expert reuse](docs/expert-reuse.md)** · Sharing Q6 weights between verification rows reduced isolated routed-block latency by 2.61%. The integrated worker matched 67/67 deterministic pairs but generated 0.96% more slowly on six new tasks run twice. Total time on six natural completions increased 2.40%. Keep stock verification.
@@ -33,6 +35,7 @@ python3 -B experiments.py
 python3 -B reference_report.py
 python3 -B reuse_report.py
 python3 -B rollback_report.py
+python3 -B sparse_report.py
 python3 -B prefill_report.py
 python3 -B profile_report.py evidence/verifier-trace.ndjson
 ```
@@ -60,6 +63,7 @@ Workers bind temporarily to loopback with separate local configuration and no pe
 |---|---|
 | `a`, `b`, `c` | oMLX 0.8.5, fixed MTP depths 3, 2, 1 |
 | `d` | oMLX 0.8.5, built-in adaptive depth up to 3 |
+| `S`, `V` | [Sparse verifier replay and grouped Metal trial](docs/sparse-verification.md) on 0.8.5 |
 | `D`, `L`, `U` | [Synthetic diagnostics](docs/dependent-cycles.md) for GDN rollback, cycle latency and precomputed proposals on 0.8.5 |
 | `p`, `P` | Isolated expert replay and [experimental paired Q6 verifier](docs/expert-reuse.md) on 0.8.5 |
 | `m` | oMLX 0.8.5, depth 3, [experimental Metal projection tiles](docs/metal-tile.md) |

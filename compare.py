@@ -13,6 +13,7 @@ from cases import (
     coding_series,
     mixed_jobs,
     pair_jobs,
+    sparse_jobs,
     cold_document,
     followup,
     series,
@@ -35,6 +36,7 @@ SCORED = frozenset(
         "mixed",
         "mixedtrace",
         "paircheck",
+        "sparsepair",
         "cold",
         "coldproof",
     )
@@ -65,6 +67,12 @@ def design(suite):
             192,
             1,
         )
+    elif suite == "sparsepair":
+        return {
+            (q[0], i): (digest(q), q[2], limit)
+            for q, limit, _ in sparse_jobs()
+            for i in range(2)
+        }
     elif suite == "paircheck":
         tasks, limit, reps = [q for q, _ in pair_jobs()], 1792, 2
     elif suite in ("mixed", "mixedtrace"):
@@ -91,9 +99,33 @@ def p90(items):
     return sorted(items)[math.ceil(0.9 * len(items)) - 1]
 
 
+def check_grouped(row):
+    hits = row["grouped"]
+    if (
+        row["suite"] not in ("sparsepair", "daily", "quality", "complete")
+        or not isinstance(hits, dict)
+        or set(hits) != {"4", "8"}
+    ):
+        raise ValueError("Missing sparse worker evidence")
+    if any(type(v) is not int or v < 0 or v % 10 for v in hits.values()):
+        raise ValueError("Partial sparse window")
+    available = max(row["cycles"] - 1, 0) * 10
+    count = sum(hits.values())
+    if count > available or (
+        count and (not row["greedy"] or row["p"] + row["g"] < 2048)
+    ):
+        raise ValueError("Unexpected sparse activation")
+    if (
+        row["suite"] == "sparsepair"
+        and row["p"] >= 2052
+        and (not count or count != available)
+    ):
+        raise ValueError("Missing grouped sparse windows")
+
+
 def compare(rows, baseline="a", candidate="u"):
     if baseline == candidate or not {baseline, candidate} <= set(
-        "abcdefgiumrynsltqP"
+        "abcdefgiumrynsltqPV"
     ) | set(HEADS):
         raise ValueError("Choose two different supported variants")
     if not rows or len({r["suite"] for r in rows}) != 1:
@@ -164,6 +196,8 @@ def compare(rows, baseline="a", candidate="u"):
                 and not r["draft_active"]
             ):
                 raise ValueError("Draft shortlist never ran")
+        if r["k"] == "V":
+            check_grouped(r)
         if r["k"] == "P" and r.get("expert_kernel") != "pair-bound":
             raise ValueError("Missing grouped expert kernel activation")
         if r["k"] == "g" and r.get("graph_active") is not True:
@@ -199,6 +233,15 @@ def compare(rows, baseline="a", candidate="u"):
         if suite in ("held", "context", "recheck", "smoke", "longdecode"):
             if r["finish"] != "length" or r["g"] != r["n"]:
                 raise ValueError("Unexpected generation length")
+        if suite == "sparsepair":
+            reason = "length" if r["name"] == "context390" else "stop"
+            if (
+                r["k"] not in ("a", "V")
+                or r["finish"] != reason
+                or r["g"] > r["n"]
+                or (reason == "length" and r["g"] != r["n"])
+            ):
+                raise ValueError("Unexpected sparse trial or truncation")
         if suite == "paircheck" and (r["finish"] != "stop" or r["k"] not in ("a", "P")):
             raise ValueError("Invalid expert holdout")
         if suite in ("complete", "quality", "followup", "cold", "coldproof") and r[

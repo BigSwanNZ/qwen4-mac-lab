@@ -471,3 +471,30 @@ def pair_jobs():
         ),
         "\n".join(rows[i - 1] for i in (384, 113, 267)),
     )
+
+
+def sparse_jobs():
+    """Two dense controls and sparse copy, generation and long-input probes."""
+    yield (
+        ("small_sum", "计算 313 加 254 再减 125。只输出一个整数。", False),
+        64,
+        ["442"],
+    )
+    task, expected = cold_document(70)
+    yield task, 192, expected
+    for n in (88, 255, 432):
+        rows = document(n)
+        selected = random.Random(92041 + n).sample(range(1, n + 1), 12)
+        query = "，".join(f"{i:04d}" for i in selected)
+        prompt = (
+            "这是配件验收台账。\n"
+            + "\n".join(rows)
+            + "\n请按以下仓位编号的给定顺序逐字抄录对应的完整记录。每条一行，不加说明或标题。\n"
+            + query
+        )
+        yield (f"pick{n}", prompt, False), 512, [rows[i - 1] for i in selected]
+    data = document(390)
+    yield longjob(390), 192, [data[i - 1] for i in (17, 195, 381)]
+    for n in (1200, 2400):
+        task, expected = cold_document(n)
+        yield task, 192, expected

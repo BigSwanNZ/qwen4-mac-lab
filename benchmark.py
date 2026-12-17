@@ -22,6 +22,7 @@ from cases import (
     mixed_jobs,
     pair_jobs,
     reuse_jobs,
+    sparse_jobs,
     score_mixed,
     cold_document,
     code_contract,
@@ -45,8 +46,14 @@ HEADS = {
 }
 
 RC_VARIANTS = frozenset("efivwzyn")
-DIAGNOSTICS = {"gdn": "D", "latency": "L", "ceiling": "U"}
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqP") | frozenset(DIAGNOSTICS.values())
+DIAGNOSTICS = {
+    "gdn": "D",
+    "latency": "L",
+    "ceiling": "U",
+    "sparse": "S",
+    "sparseedge": "S",
+}
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPV") | frozenset(DIAGNOSTICS.values())
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -183,8 +190,13 @@ def one(k, task, n, rep, greedy=True):
     if k in HEADS:
         y["draft_head"] = HEADS[k]
         y["draft_active"] = ("LAB_DRAFT_HEAD=" + HEADS[k]) in s
-    if k in "aq" and "LAB_PREFILL_SIZE=" in s:
+    if k in "aqS" and "LAB_PREFILL_SIZE=" in s:
         y["steps"] = list(map(int, re.findall(r"LAB_PREFILL_SIZE=(\d+)", s)))
+    if k == "V":
+        markers = re.findall(r"^LAB_QSA_GROUP=(.*)$", s, flags=re.MULTILINE)
+        if len(markers) > 1:
+            raise ValueError("Repeated sparse marker")
+        y["grouped"] = json.loads(markers[0]) if markers else None
     if k == "P":
         y["expert_kernel"] = next(iter(re.findall(r"LAB_EXPERT_KERNEL=(\S+)", s)), None)
     if k == "g":
@@ -235,6 +247,14 @@ def worker(k):
         import moe_graph
 
         moe_graph.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "V":
+        import sparse_path
+
+        sparse_path.install()
+    if k == "S":
+        import sparse_probe
+
+        sparse_probe.install()
     if os.environ.get("Q4_COLD") in ("cold", "coldproof", "boundary"):
         import prefill_schedule
 
@@ -296,6 +316,7 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         "x": 3,
         "p": 3,
         "P": 3,
+        "V": 3,
         **dict.fromkeys(DIAGNOSTICS.values(), 3),
         "o": 3,
         "q": 3,
@@ -420,6 +441,50 @@ def score_probe(row, answer):
 
 
 def run(suite, ks, reuse_round=0):
+    if suite == "sparsepair":
+        for rep in range(2):
+            for j, (task, limit, expected) in enumerate(sparse_jobs()):
+                for k in ks if (rep + j) % 2 == 0 else ks[::-1]:
+                    row = one(k, task, limit, rep)
+                    text = row["msg"].get("content") or ""
+                    row["ok"] = (
+                        all(line in text for line in expected)
+                        if task[0] == "context390"
+                        else text.strip().splitlines() == expected
+                    )
+                    record(suite, row)
+        return
+    if suite in ("sparsebase", "sparse", "sparseedge"):
+        from sparse_probe import LENGTHS
+
+        marker = P(ks, "sparse-on")
+        path = P(ks, "sparse-log")
+        try:
+            for n in (390,) if suite == "sparseedge" else LENGTHS:
+                if suite == "sparseedge":
+                    task = longjob(n)
+                    data = document(n)
+                    expected = [data[i - 1] for i in (17, 195, 381)]
+                else:
+                    task, expected = cold_document(n)
+                if ks == "S":
+                    marker.write_text(suite)
+                    path.write_text("")
+                row = one(ks, task, 192, 0)
+                text = row["msg"].get("content") or ""
+                row["ok"] = (
+                    all(line in text for line in expected)
+                    if suite == "sparseedge"
+                    else text.strip().splitlines() == expected
+                )
+                if ks == "S":
+                    row["trace"] = [
+                        json.loads(line) for line in path.read_text().splitlines()
+                    ]
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
     if suite in ("prefill", "cold", "coldproof"):
         observe = suite != "cold"
         lengths = (1200,) if suite == "coldproof" else (390, 1200, 2400)
@@ -567,7 +632,7 @@ def run(suite, ks, reuse_round=0):
     orders = ["aeiu", "eiau", "iuae", "ieua", "euai", "auie"]
 
     def order(base):
-        if set(ks).intersection(HEADS) or "g" in ks or ks in ("as", "aP"):
+        if set(ks).intersection(HEADS) or "g" in ks or ks in ("as", "aP", "aV"):
             mapping = dict(zip("aeiu", ks))
             fixed = "".join(mapping[c] for c in base if c in mapping)
             return fixed + "".join(c for c in ks if c not in fixed)
@@ -760,6 +825,8 @@ def benchmark():
             "moe",
             "reuse",
             *DIAGNOSTICS,
+            "sparsebase",
+            "sparsepair",
             "prefill",
             "cold",
             "coldproof",
@@ -785,7 +852,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -861,6 +928,8 @@ def benchmark():
         "moe": "p",
         "reuse": "p",
         **DIAGNOSTICS,
+        "sparsebase": "a",
+        "sparsepair": "aV",
         "prefill": "o",
         "cold": "aq",
         "coldproof": "aq",
@@ -875,6 +944,15 @@ def benchmark():
         or len(ks) > 4
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
+        or (args.suite == "sparsepair" and ks != "aV")
+        or (
+            "V" in ks
+            and (
+                ks != "aV"
+                or args.suite not in ("sparsepair", "daily", "quality", "complete")
+            )
+        )
+        or (args.suite == "sparsebase" and ks != "a")
         or (args.suite == "paircheck" and ks != "aP")
         or (args.suite in ("mixed", "mixedtrace") and ks != "ars")
         or (
@@ -965,6 +1043,8 @@ def execute(ks, args):
             z.extractall(ROOT / "rc")
     children = []
     cold = args.suite if args.suite in ("cold", "coldproof") else ""
+    if args.suite in ("sparsebase", "sparse", "sparseedge"):
+        cold = "cold"
     if args.boundary:
         cold = "boundary"
     try:
