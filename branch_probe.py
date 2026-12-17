@@ -7,9 +7,11 @@ import json
 from pathlib import Path
 
 
-def install(probe, *, budget=False):
+def install(probe, *, budget=False, joint=None):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
+    if joint:
+        import joint_probe
     if budget:
         import verifier_budget
     if probe:
@@ -64,6 +66,10 @@ def install(probe, *, budget=False):
             details = replay.prepare(bg, batch, state, len(windows))
         if budget:
             details = verifier_budget.measure(bg, batch, state, len(windows))
+        if joint:
+            details = joint_probe.measure(
+                bg, batch, state, len(windows), hc=joint == "H"
+            )
         captured = []
         token = active.set(captured)
         try:
@@ -105,6 +111,8 @@ def install(probe, *, budget=False):
                 result.update(replay.summarize(windows))
             if budget:
                 result["budget"] = [data for _, data in windows if data]
+            if joint:
+                result["joint"] = [data for _, data in windows if data]
             Path("rank-results").write_text(json.dumps(result, allow_nan=False))
         return finish(uid, stats, reason)
 

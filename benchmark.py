@@ -53,10 +53,13 @@ DIAGNOSTICS = {
     "sparse": "S",
     "sparseedge": "S",
     "moebudget": "B",
+    "joint": "J",
+    "hcrows": "H",
+    "coldmap": "Y",
     "ranktrace": "T",
     "rank": "R",
 }
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPV") | frozenset(DIAGNOSTICS.values())
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVW") | frozenset(DIAGNOSTICS.values())
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -250,14 +253,24 @@ def worker(k):
         import moe_graph
 
         moe_graph.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "Y":
+        import cold_map
+
+        cold_map.install()
+    if k == "W":
+        import hc_path
+
+        hc_path.install()
     if k == "V":
         import sparse_path
 
         sparse_path.install()
-    if k in ("T", "R", "B"):
+    if k in ("T", "R", "B", "J", "H"):
         import branch_probe
 
-        branch_probe.install(k == "R", budget=k == "B")
+        branch_probe.install(
+            k == "R", budget=k == "B", joint=k if k in ("H", "J") else None
+        )
     if k == "S":
         import sparse_probe
 
@@ -324,6 +337,7 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         "p": 3,
         "P": 3,
         "V": 3,
+        "W": 3,
         **dict.fromkeys(DIAGNOSTICS.values(), 3),
         "o": 3,
         "q": 3,
@@ -448,7 +462,43 @@ def score_probe(row, answer):
 
 
 def run(suite, ks, reuse_round=0):
-    if suite in ("rankbase", "ranktrace", "rank", "moebudget"):
+    if suite == "coldmap":
+        import cold_map
+
+        marker = P(ks, "map-mode")
+        path = P(ks, "map-results")
+        try:
+            for task, expected, rep, mode in cold_map.plan():
+                path.write_text("")
+                marker.write_text(mode)
+                row = one(ks, task, 256, rep)
+                text = row["msg"].get("content") or ""
+                row["ok"] = text.strip().splitlines() == expected
+                row["chunks"] = [json.loads(s) for s in path.read_text().splitlines()]
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite == "hcpair":
+        import hc_cases
+
+        path = P("W", "hc-results")
+        marker = P("W", "hc-on")
+        marker.touch()
+        try:
+            for task, limit, expected, rep, greedy, k in hc_cases.plan():
+                path.unlink(missing_ok=True)
+                row = one(k, task, limit, rep, greedy=greedy)
+                row["ok"] = hc_cases.score(
+                    task[0], row["msg"].get("content") or "", expected
+                )
+                if k == "W":
+                    row["hc"] = json.loads(path.read_text())
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite in ("rankbase", "ranktrace", "rank", "moebudget", "joint", "hcrows"):
         from branch_cases import jobs as rank_jobs, score, secondary_check
 
         marker = P(ks, "rank-on")
@@ -854,6 +904,7 @@ def benchmark():
             "moe",
             "reuse",
             *DIAGNOSTICS,
+            "hcpair",
             "rankbase",
             "sparsebase",
             "sparsepair",
@@ -882,7 +933,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -958,6 +1009,7 @@ def benchmark():
         "moe": "p",
         "reuse": "p",
         **DIAGNOSTICS,
+        "hcpair": "aW",
         "rankbase": "a",
         "sparsebase": "a",
         "sparsepair": "aV",
@@ -975,6 +1027,8 @@ def benchmark():
         or len(ks) > 4
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
+        or ("W" in ks) != (args.suite == "hcpair")
+        or (args.suite == "hcpair" and ks != "aW")
         or (args.suite == "sparsepair" and ks != "aV")
         or (
             "V" in ks

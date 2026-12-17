@@ -4,6 +4,8 @@
 
 项目研究 Apple 芯片上的 Qwen4 单请求推理。目标是在保持权重、采样方式和主模型验证逻辑不变的条件下，缩短用户等到完整正确答案的时间。
 
+**[整轮验证与新 Metal 内核](docs/joint-cost.md)** 让两行验证共用超连接层的 Q8 权重后，12 对确定性回答全部匹配，配对生成速度中位数提高 1.07%，总耗时减少 0.80%。首次短题反而更慢，保留原版。另测 35,598 词元长文，首字用去 13.40 秒。同步分段测量显示，专家层和门控增量网络合计占预填充时间约 59%。
+
 **[第二条草稿与专家层耗时](docs/branch-budget.md)** 在 902 次尝试中，第二条草稿只有 87 次能多确认词元。即使计算免费，固定起点下每题局部进度的增幅中位数也只有 1.09%。回放预先算好的 40 层门控和上投影结果，每次验证节省 2.57 毫秒，低于目标所需的约 3.36 毫秒。继续保留固定深度 3。
 
 **[稀疏注意力实测](docs/sparse-verification.md)** 合并 Metal 调用后，52 对确定性输出全部匹配。专项测试中实际启用优化的 12 对请求，配对生成速度中位数提高 1.20%，总耗时增加 0.37%。首轮慢 8.40%，重复时快 3.07%。保留现用实现。
@@ -35,6 +37,7 @@ python3 -B experiments.py
 python3 -B reference_report.py
 python3 -B reuse_report.py
 python3 -B rollback_report.py
+python3 -B joint_report.py
 python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py

@@ -6,6 +6,8 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[Joint cycle and new Metal kernels](docs/joint-cost.md)** · Sharing Q8 hyper-connection weights across two rows improved median paired decode by 1.07% and cut total time by 0.80%. All 12 deterministic pairs matched. The first short request slowed down. At 35,598 input tokens, experts and gated delta networks together accounted for about 59% of synchronized cold prefill. Keep the installed path.
+
 **[Second draft and expert costs](docs/branch-budget.md)** · Of 902 alternative continuations, 87 added progress. Free alternatives would raise median local progress by 1.09% at the same starting positions. Replaying exact precomputed gate/up results saved 2.57 ms per target call, below the estimated 3.36 ms needed. These are diagnostics. Keep fixed depth 3.
 
 **[Grouped sparse verification](docs/sparse-verification.md)** · Grouping Metal launches preserved all 52 deterministic pairs. Across the 12 pairs that exercised sparse attention in the dedicated trial, median paired generation speed rose 1.20% while total time increased 0.37%. First use lost 8.40% and the repeat gained 3.07%. Keep the stock path.
@@ -37,6 +39,7 @@ python3 -B experiments.py
 python3 -B reference_report.py
 python3 -B reuse_report.py
 python3 -B rollback_report.py
+python3 -B joint_report.py
 python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py
