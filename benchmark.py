@@ -20,6 +20,8 @@ from schedule_qwen4 import POLICIES
 from cases import (
     coding_series,
     mixed_jobs,
+    pair_jobs,
+    reuse_jobs,
     score_mixed,
     cold_document,
     code_contract,
@@ -43,7 +45,7 @@ HEADS = {
 }
 
 RC_VARIANTS = frozenset("efivwzyn")
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoq")
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqP")
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -182,6 +184,8 @@ def one(k, task, n, rep, greedy=True):
         y["draft_active"] = ("LAB_DRAFT_HEAD=" + HEADS[k]) in s
     if k in "aq" and "LAB_PREFILL_SIZE=" in s:
         y["steps"] = list(map(int, re.findall(r"LAB_PREFILL_SIZE=(\d+)", s)))
+    if k == "P":
+        y["expert_kernel"] = next(iter(re.findall(r"LAB_EXPERT_KERNEL=(\S+)", s)), None)
     if k == "g":
         y["graph_active"] = "LAB_MOE_COMPILED" in s
     if k == "m":
@@ -246,6 +250,10 @@ def worker(k):
         import prefill_probe
 
         prefill_probe.install()
+    if k == "P":
+        import expert_path
+
+        expert_path.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
     if k == "p":
         import moe_probe
 
@@ -274,6 +282,7 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         "m": 3,
         "x": 3,
         "p": 3,
+        "P": 3,
         "o": 3,
         "q": 3,
         "g": 3,
@@ -386,7 +395,7 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         (root / "reference-mode").write_text("read-sample")
 
 
-def run(suite, ks):
+def run(suite, ks, reuse_round=0):
     if suite in ("prefill", "cold", "coldproof"):
         observe = suite != "cold"
         lengths = (1200,) if suite == "coldproof" else (390, 1200, 2400)
@@ -417,6 +426,28 @@ def run(suite, ks):
                             raise RuntimeError("No prefill recorded")
                     record(suite, row)
         return
+    if suite == "reuse":
+        marker = P("p/probe-moe")
+        path = P("p/moe-results")
+        marker.write_text(f"reuse-{reuse_round}")
+        try:
+            for task, limit, answer in reuse_jobs(jobs):
+                path.write_text("")
+                row = one("p", task, limit, reuse_round)
+                row["records"] = [
+                    json.loads(line) for line in path.read_text().splitlines()
+                ]
+                if answer:
+                    content = row["msg"].get("content") or ""
+                    row["ok"] = (
+                        content.strip().splitlines() == answer
+                        if task[0] == "racks"
+                        else all(line in content for line in answer)
+                    )
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
     if suite == "moe":
         marker = P("p/probe-moe")
         marker.touch()
@@ -445,7 +476,11 @@ def run(suite, ks):
             path.write_text("")
             row = one(ks, task, 160, 0)
             probes = [json.loads(line) for line in path.read_text().splitlines()]
-            if ks == "g":
+            if ks == "P":
+                import expert_path
+
+                expert_path.check(probes)
+            elif ks == "g":
                 check_graph(probes)
             else:
                 check_records(task[0], probes)
@@ -483,7 +518,7 @@ def run(suite, ks):
     orders = ["aeiu", "eiau", "iuae", "ieua", "euai", "auie"]
 
     def order(base):
-        if set(ks).intersection(HEADS) or "g" in ks or ks == "as":
+        if set(ks).intersection(HEADS) or "g" in ks or ks in ("as", "aP"):
             mapping = dict(zip("aeiu", ks))
             fixed = "".join(mapping[c] for c in base if c in mapping)
             return fixed + "".join(c for c in ks if c not in fixed)
@@ -525,6 +560,13 @@ def run(suite, ks):
                     row["ok"] = (
                         row["msg"].get("content") or ""
                     ).strip().splitlines() == answers
+                    record(suite, row)
+    elif suite == "paircheck":
+        for rep in range(2):
+            for j, (task, expected) in enumerate(pair_jobs()):
+                for k in ks if (rep + j) % 2 == 0 else ks[::-1]:
+                    row = one(k, task, 1792, rep)
+                    row["ok"] = score_mixed(row["msg"].get("content") or "", expected)
                     record(suite, row)
     elif suite in ("mixed", "mixedtrace"):
         for rep in range(2 if suite == "mixed" else 1):
@@ -667,6 +709,7 @@ def benchmark():
             "audit",
             "proof",
             "moe",
+            "reuse",
             "prefill",
             "cold",
             "coldproof",
@@ -682,6 +725,7 @@ def benchmark():
             "refcheck",
             "mixed",
             "mixedtrace",
+            "paircheck",
             "local",
             "followup",
             "profile",
@@ -691,7 +735,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -731,7 +775,16 @@ def benchmark():
         action="store_true",
         help="Count routed expert reuse in a separate reference diagnostic",
     )
+    parser.add_argument(
+        "--reuse-round",
+        type=int,
+        choices=(0, 1, 2, 3),
+        default=0,
+        help="Expert replay order 0/1, stage attribution 2 or binding attribution 3",
+    )
     args = parser.parse_args()
+    if args.reuse_round and args.suite != "reuse":
+        parser.error("Use --reuse-round only with --suite reuse")
     if args.route_trace and not (
         args.cycle_trace and args.suite == "series" and args.variants == "r"
     ):
@@ -756,6 +809,7 @@ def benchmark():
     ks = args.variants or {
         "profile": "x",
         "moe": "p",
+        "reuse": "p",
         "prefill": "o",
         "cold": "aq",
         "coldproof": "aq",
@@ -770,6 +824,7 @@ def benchmark():
         or len(ks) > 4
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
+        or (args.suite == "paircheck" and ks != "aP")
         or (args.suite in ("mixed", "mixedtrace") and ks != "ars")
         or (
             "s" in ks
@@ -784,11 +839,29 @@ def benchmark():
         or (args.suite in ("cold", "coldproof") and ks != "aq")
         or ("o" in ks) != (args.suite == "prefill")
         or (args.suite == "prefill" and ks != "o")
-        or ("p" in ks) != (args.suite == "moe")
-        or (args.suite == "moe" and ks != "p")
+        or ("p" in ks) != (args.suite in ("moe", "reuse"))
+        or (args.suite in ("moe", "reuse") and ks != "p")
         or ("x" in ks) != (args.suite == "profile")
         or ("x" in ks and ks != "x")
-        or (args.suite == "proof" and ks not in ("m", "g"))
+        or (args.suite == "proof" and ks not in ("m", "g", "P"))
+        or (
+            "P" in ks
+            and args.suite != "proof"
+            and (
+                ks != "aP"
+                or args.suite
+                not in (
+                    "held",
+                    "audit",
+                    "quality",
+                    "complete",
+                    "context",
+                    "daily",
+                    "paircheck",
+                    "smoke",
+                )
+            )
+        )
     ):
         parser.error("Invalid variant list")
     if args.suite == "local":
@@ -859,7 +932,7 @@ def execute(ks, args):
             for suite in ("held", "quality", "complete", "context"):
                 run(suite, ks)
         else:
-            run(args.suite, ks)
+            run(args.suite, ks, args.reuse_round)
     finally:
         for child in children:
             if child.poll() is None:

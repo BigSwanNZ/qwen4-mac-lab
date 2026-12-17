@@ -4,6 +4,8 @@
 
 项目研究 Apple 芯片上的 Qwen4 单请求推理。目标是在保持权重、采样方式和主模型验证逻辑不变的条件下，缩短用户等到完整正确答案的时间。
 
+**[Metal 专家权重复用](docs/expert-reuse.md)** 将四行验证中命中同一专家的输入配对，单独回放专家层时耗时减少 2.61%。接入完整推理后，67 对确定性输出全部匹配，但六道新题正反序实测的生成速度中位数下降 0.96%，另六个完整回答的总耗时增加 2.40%。继续保留原生实现。
+
 **[参考草稿提前停用实验](docs/reference-control.md)** 在同一引擎上测了 24 对请求。配对生成速度中位数提高 0.13%，总耗时减少 2.07%。相似代码更快，变化的数字表格仍更慢。输出全部一致，基线与候选均通过 22 项检查。保留现有设置。
 
 **长文预填充分块保留 4,096。** 扩至 8,192 后，6 对检索请求的最终答案全部一致，总时间仅减少 0.97%。两次内部检查都发现中间结果有差异，最早观测到的位置在第二个门控增量网络。该实验方案已排除。
@@ -25,6 +27,7 @@ python3 -B -m unittest discover -s tests -v
 python3 -B verify_snapshot.py
 python3 -B experiments.py
 python3 -B reference_report.py
+python3 -B reuse_report.py
 python3 -B prefill_report.py
 python3 -B profile_report.py evidence/verifier-trace.ndjson
 ```

@@ -396,3 +396,78 @@ def score_mixed(text, expected):
             type(n) is int for r in value for k, n in r.items() if k != "item_id"
         )
     return text.strip() == expected
+
+
+def reuse_jobs(jobs):
+    """Four diagnostics including a new, naturally terminated numeric task."""
+    for task in jobs[:2]:
+        yield task, 192, None
+    data = [f"rack-{i:02d} {310 + 7 * i}" for i in range(1, 17)]
+    prompt = (
+        "表格每行是编号和计划数量。每行输出编号、一个空格和计划数量加 9 的结果，保持顺序，不要标题或解释。\n"
+        + "\n".join(data)
+    )
+    yield (
+        ("racks", prompt, False),
+        768,
+        [f"rack-{i:02d} {319 + 7 * i}" for i in range(1, 17)],
+    )
+    rows = document(390)
+    yield longjob(390), 192, [rows[i - 1] for i in (17, 195, 381)]
+
+
+def pair_jobs():
+    """Six fresh tasks for the chosen integrated four-row path."""
+    yield (
+        (
+            "names",
+            "仅输出下列单词按字母表顺序排序的结果。以逗号分隔，不要空格。\nzinc iris kiln coral reed birch oak",
+            False,
+        ),
+        "birch,coral,iris,kiln,oak,reed,zinc",
+    )
+    yield (
+        (
+            "gaps",
+            "Only return the successive differences of 5,12,18,29,36,47,49,53,61,78 as comma-separated integers without spaces.",
+            False,
+        ),
+        "7,6,11,7,11,2,4,8,17",
+    )
+    yield (
+        (
+            "weeks",
+            "列出 2024 年二月中的所有星期四日期。每行一个，格式 YYYY-MM-DD，不加标题或说明。",
+            False,
+        ),
+        "\n".join(f"2024-02-{d:02d}" for d in (1, 8, 15, 22, 29)),
+    )
+    values = [f"kit-{i:02d} {54 + i} {29 - i}" for i in range(1, 14)]
+    yield (
+        (
+            "kits",
+            "每行依次是编号、预算和支出。按顺序逐行只输出编号、一个空格和剩余预算。不要标题。\n"
+            + "\n".join(values),
+            False,
+        ),
+        "\n".join(f"kit-{i:02d} {25 + 2 * i}" for i in range(1, 14)),
+    )
+    yield (
+        (
+            "tracker",
+            "Implement a Python class called EventTracker. Maintain a count of events per string key, allowing at most 67 distinct keys by default, raising OverflowError if adding a new key would exceed this limit. Include add, discard, count, reset and __len__. Write four unittest test methods, with at least one testing overflow. Only return complete Python source.",
+            False,
+        ),
+        ("EventTracker", 67, ("add", "discard", "count", "reset", "__len__")),
+    )
+    rows = document(428)
+    yield (
+        (
+            "archive",
+            "下面是仓库验收记录。\n"
+            + "\n".join(rows)
+            + "\n原样摘录仓位 0384、0113 和 0267。严格按所问顺序输出三行，不加说明。",
+            False,
+        ),
+        "\n".join(rows[i - 1] for i in (384, 113, 267)),
+    )

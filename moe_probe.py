@@ -86,11 +86,19 @@ def install():
     @wraps(ordinary)
     def capture(g, s, *a, **kw):
         cycle = int(s.stats.cycles)
-        if (
-            cycle not in (3, 11, 23)
-            or int(s.drafts.size) != 3
-            or not Path("probe-moe").exists()
-        ):
+        marker = Path("probe-moe")
+        if int(s.drafts.size) != 3 or not marker.exists():
+            return ordinary(g, s, *a, **kw)
+        probe = replay
+        trial = marker.read_text()
+        if trial.startswith("reuse-"):
+            from reuse_probe import STARTS, replay as probe
+
+            i = getattr(s, "_lab_reuse_count", 0)
+            if i >= len(STARTS) or cycle < STARTS[i] or s.copy_drafts:
+                return ordinary(g, s, *a, **kw)
+            s._lab_reuse_count = i + 1
+        elif cycle not in (3, 11, 23):
             return ordinary(g, s, *a, **kw)
         from mlx_vlm.models.qwen4_exp import language as q
 
@@ -113,7 +121,10 @@ def install():
                 del cls._feed_forward
             else:
                 cls._feed_forward = local
-        replay(work, cycle)
+        if trial.startswith("reuse-"):
+            probe(work, cycle, int(trial.split("-")[1]))
+        else:
+            probe(work, cycle)
         return result
 
     bg._run_verify_cycle_chain = capture

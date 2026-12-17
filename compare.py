@@ -12,6 +12,7 @@ from benchmark import INDEX, HEADS, jobs
 from cases import (
     coding_series,
     mixed_jobs,
+    pair_jobs,
     cold_document,
     followup,
     series,
@@ -33,6 +34,7 @@ SCORED = frozenset(
         "refcheck",
         "mixed",
         "mixedtrace",
+        "paircheck",
         "cold",
         "coldproof",
     )
@@ -63,6 +65,8 @@ def design(suite):
             192,
             1,
         )
+    elif suite == "paircheck":
+        tasks, limit, reps = [q for q, _ in pair_jobs()], 1792, 2
     elif suite in ("mixed", "mixedtrace"):
         tasks = [q for q, _ in mixed_jobs()]
         limit, reps = 1792, 2 if suite == "mixed" else 1
@@ -89,7 +93,7 @@ def p90(items):
 
 def compare(rows, baseline="a", candidate="u"):
     if baseline == candidate or not {baseline, candidate} <= set(
-        "abcdefgiumrynsltq"
+        "abcdefgiumrynsltqP"
     ) | set(HEADS):
         raise ValueError("Choose two different supported variants")
     if not rows or len({r["suite"] for r in rows}) != 1:
@@ -160,6 +164,8 @@ def compare(rows, baseline="a", candidate="u"):
                 and not r["draft_active"]
             ):
                 raise ValueError("Draft shortlist never ran")
+        if r["k"] == "P" and r.get("expert_kernel") != "pair-bound":
+            raise ValueError("Missing grouped expert kernel activation")
         if r["k"] == "g" and r.get("graph_active") is not True:
             raise ValueError("Expected compiled MoE did not execute")
         if r["k"] == "m":
@@ -193,6 +199,8 @@ def compare(rows, baseline="a", candidate="u"):
         if suite in ("held", "context", "recheck", "smoke", "longdecode"):
             if r["finish"] != "length" or r["g"] != r["n"]:
                 raise ValueError("Unexpected generation length")
+        if suite == "paircheck" and (r["finish"] != "stop" or r["k"] not in ("a", "P")):
+            raise ValueError("Invalid expert holdout")
         if suite in ("complete", "quality", "followup", "cold", "coldproof") and r[
             "finish"
         ] not in (

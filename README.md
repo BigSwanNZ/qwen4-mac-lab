@@ -6,6 +6,8 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[Metal expert reuse](docs/expert-reuse.md)** · Sharing Q6 weights between verification rows reduced isolated routed-block latency by 2.61%. The integrated worker matched 67/67 deterministic pairs but generated 0.96% more slowly on six new tasks run twice. Total time on six natural completions increased 2.40%. Keep stock verification.
+
 **[Reference cutoff](docs/reference-control.md)** · On 24 timed requests using the installed engine, the cutoff changed median paired generation speed by +0.13% and reduced total time by 2.07%. Every output pair matched. Related code was faster, changing tables slower. Keep fixed depth 3.
 
 **Cold prefill** · An 8,192-token step saved 0.97% of total request time and changed internal attention outputs despite six matching answer pairs. The first observed divergence occurred in the second gated delta network. Keep the 4,096-token baseline. [Reproduce the traces and integrity checks](docs/cold-prefill.md).
@@ -27,6 +29,7 @@ python3 -B -m unittest discover -s tests -v
 python3 -B verify_snapshot.py
 python3 -B experiments.py
 python3 -B reference_report.py
+python3 -B reuse_report.py
 python3 -B prefill_report.py
 python3 -B profile_report.py evidence/verifier-trace.ndjson
 ```
@@ -54,6 +57,7 @@ Workers bind temporarily to loopback with separate local configuration and no pe
 |---|---|
 | `a`, `b`, `c` | oMLX 0.8.5, fixed MTP depths 3, 2, 1 |
 | `d` | oMLX 0.8.5, built-in adaptive depth up to 3 |
+| `p`, `P` | Isolated expert replay and [experimental paired Q6 verifier](docs/expert-reuse.md) on 0.8.5 |
 | `m` | oMLX 0.8.5, depth 3, [experimental Metal projection tiles](docs/metal-tile.md) |
 | `u` | oMLX 0.8.5 with an experimental request-local depth policy |
 | `e`, `f`, `i` | Optional oMLX 0.8.6rc2, depth 3, depth 2, or policy |
