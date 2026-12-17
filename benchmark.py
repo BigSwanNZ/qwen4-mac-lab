@@ -52,6 +52,9 @@ DIAGNOSTICS = {
     "ceiling": "U",
     "sparse": "S",
     "sparseedge": "S",
+    "moebudget": "B",
+    "ranktrace": "T",
+    "rank": "R",
 }
 VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPV") | frozenset(DIAGNOSTICS.values())
 BASE = pathlib.Path(__file__).resolve().parent
@@ -251,6 +254,10 @@ def worker(k):
         import sparse_path
 
         sparse_path.install()
+    if k in ("T", "R", "B"):
+        import branch_probe
+
+        branch_probe.install(k == "R", budget=k == "B")
     if k == "S":
         import sparse_probe
 
@@ -441,6 +448,28 @@ def score_probe(row, answer):
 
 
 def run(suite, ks, reuse_round=0):
+    if suite in ("rankbase", "ranktrace", "rank", "moebudget"):
+        from branch_cases import jobs as rank_jobs, score, secondary_check
+
+        marker = P(ks, "rank-on")
+        path = P(ks, "rank-results")
+        try:
+            for task, limit, expected in rank_jobs():
+                if ks != "a":
+                    path.unlink(missing_ok=True)
+                    marker.touch()
+                row = one(ks, task, limit, 0)
+                row["ok"] = score(task[0], row["msg"].get("content") or "", expected)
+                if ks != "a":
+                    row["branch"] = json.loads(path.read_text())
+                    if ks == "R":
+                        row["branch"]["secondary"] = secondary_check(
+                            task[0], row["msg"].get("content") or "", expected
+                        )
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
     if suite == "sparsepair":
         for rep in range(2):
             for j, (task, limit, expected) in enumerate(sparse_jobs()):
@@ -825,6 +854,7 @@ def benchmark():
             "moe",
             "reuse",
             *DIAGNOSTICS,
+            "rankbase",
             "sparsebase",
             "sparsepair",
             "prefill",
@@ -852,7 +882,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -928,6 +958,7 @@ def benchmark():
         "moe": "p",
         "reuse": "p",
         **DIAGNOSTICS,
+        "rankbase": "a",
         "sparsebase": "a",
         "sparsepair": "aV",
         "prefill": "o",
@@ -952,7 +983,7 @@ def benchmark():
                 or args.suite not in ("sparsepair", "daily", "quality", "complete")
             )
         )
-        or (args.suite == "sparsebase" and ks != "a")
+        or (args.suite in ("sparsebase", "rankbase") and ks != "a")
         or (args.suite == "paircheck" and ks != "aP")
         or (args.suite in ("mixed", "mixedtrace") and ks != "ars")
         or (

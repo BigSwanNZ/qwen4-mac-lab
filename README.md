@@ -6,9 +6,11 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[Second draft and expert costs](docs/branch-budget.md)** · Of 902 alternative continuations, 87 added progress. Free alternatives would raise median local progress by 1.09% at the same starting positions. Replaying exact precomputed gate/up results saved 2.57 ms per target call, below the estimated 3.36 ms needed. These are diagnostics. Keep fixed depth 3.
+
 **[Grouped sparse verification](docs/sparse-verification.md)** · Grouping Metal launches preserved all 52 deterministic pairs. Across the 12 pairs that exercised sparse attention in the dedicated trial, median paired generation speed rose 1.20% while total time increased 0.37%. First use lost 8.40% and the repeat gained 3.07%. Keep the stock path.
 
-**[Draft and rollback costs](docs/dependent-cycles.md)** · A diagnostic that precomputed the same proposals increased median paired generation rate by 20.68% in 16 pairs. The only natural-stop task took 13.26% less time. This requires a prior run of the same input. Eager recurrent state recording also failed to justify integration. The next experiments target sparse attention and verified progress per call.
+**[Draft and rollback costs](docs/dependent-cycles.md)** · A diagnostic that precomputed the same proposals increased median paired generation rate by 20.68% in 16 pairs. The only natural-stop task took 13.26% less time. This requires a prior run of the same input. Eager recurrent state recording also failed to justify integration.
 
 **[Metal expert reuse](docs/expert-reuse.md)** · Sharing Q6 weights between verification rows reduced isolated routed-block latency by 2.61%. The integrated worker matched 67/67 deterministic pairs but generated 0.96% more slowly on six new tasks run twice. Total time on six natural completions increased 2.40%. Keep stock verification.
 
@@ -35,6 +37,7 @@ python3 -B experiments.py
 python3 -B reference_report.py
 python3 -B reuse_report.py
 python3 -B rollback_report.py
+python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py
 python3 -B profile_report.py evidence/verifier-trace.ndjson
