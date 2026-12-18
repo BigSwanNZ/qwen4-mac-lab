@@ -6,6 +6,8 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[Shorter drafts and cold prefill](docs/width-cost.md)** · Across 854 paired starts, waiting for proposal scores lowered estimated median generation by 3.71% relative to the combined worker. Even free scores yielded no median gain. Splitting sorted Q6 expert rows preserved outputs and lost at all eight full sites. Keeping the two GDN control projections intact allowed 2,048-row tiles. Four cold retrieval pairs saved 0.88% median wall time and 2.47% in aggregate. One pair dominated the saving. Keep it experimental.
+
 **[Routed reads and shared expert timing](docs/expert-reads.md)** · On six new tasks in both orders, the dynamic draft and paired mixer control gained 10.33% median generation and saved 7.19% of wall time after warmup. Moving the shared expert beside top-k changed generation by −0.07% relative to that control. Retire this scheduling change. Replaying the packed reads without the routed dots left just 0.35 ms between checked reads and full computation.
 
 **[GPU-selected draft vocabulary](docs/launch-and-drafts.md)** · Scoring a quarter of the Q8 draft rows raised median paired decode by 7.92%. With the paired mixer it rose **10.81%** over stock across 12 fresh greedy pairs. Mixed wall time fell 6.13%, code and prose time fell 8.50% and six previously seen complete answers took 10.15% less time. All 51 deterministic and 12 sampled pairs matched. Sampling bypassed both kernels. First use hurt short requests and long inputs still wait on prefill. Continue testing in isolation.
@@ -52,6 +54,8 @@ python3 -B bulk_report.py
 python3 -B dispatch_report.py
 python3 -B launch_report.py
 python3 -B read_report.py
+python3 -B width_report.py
+python3 -B stream_report.py
 python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py
@@ -80,6 +84,7 @@ Workers bind temporarily to loopback with separate local configuration and no pe
 | Variant | Worker configuration |
 |---|---|
 | `a`, `b`, `c` | oMLX 0.8.5, fixed MTP depths 3, 2, 1 |
+| `5`, `6`, `7`, `8`, `9` | [Draft width and cold prefill diagnostics](docs/width-cost.md) on 0.8.5 |
 | `d` | oMLX 0.8.5, built-in adaptive depth up to 3 |
 | `S`, `V` | [Sparse verifier replay and grouped Metal trial](docs/sparse-verification.md) on 0.8.5 |
 | `D`, `L`, `U` | [Synthetic diagnostics](docs/dependent-cycles.md) for GDN rollback, cycle latency and precomputed proposals on 0.8.5 |

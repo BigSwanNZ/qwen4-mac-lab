@@ -70,7 +70,7 @@ def run(k, one, record):
                 row["msg"].get("content") or ""
             ).strip().splitlines() == expected
             row["layers"] = [json.loads(s) for s in path.read_text().splitlines()]
-            record("bulk", row)
+            record({"K": "bulk", "7": "streamcost", "8": "gatecost"}[k], row)
     finally:
         marker.unlink(missing_ok=True)
 
@@ -100,7 +100,7 @@ def measure(mx, stage, seed, tasks):
     return [one(tasks[name]) for name in schedule(seed, stage)]
 
 
-def moe(block, x, live, seed):
+def moe(block, x, live, seed, *, stream=None):
     import mlx.core as mx
     from omlx.patches import qwen35_moe_weighted_sum as m
 
@@ -182,6 +182,30 @@ def moe(block, x, live, seed):
     )
     if not all(proof):
         raise RuntimeError(f"Unverified expert reconstruction {proof}")
+    if stream:
+        import stream_probe
+
+        if any(
+            (p.bits, p.group_size, p.mode) != (6, 64, "affine")
+            for p in (proj, sw.down_proj)
+        ):
+            raise RuntimeError("Unexpected routed projection")
+        return stream_probe.experts(
+            mx,
+            seed,
+            proof,
+            x,
+            live,
+            route,
+            order,
+            gate,
+            act,
+            down,
+            blend,
+            shared,
+            [pair, activated, result],
+            lambda: m._fast_moe(block, x, False),
+        )
     test = compare(mx, [pair], [indirect()])
     hist = mx.zeros((256,), mx.int32).at[experts].add(1)
     shape = [
@@ -212,7 +236,7 @@ def moe(block, x, live, seed):
     )
 
 
-def gdn(block, x, before, live, seed):
+def gdn(block, x, before, live, seed, *, stream=None):
     import mlx.core as mx
     from mlx_vlm.models.qwen3_5 import language as lang
     from omlx.patches import qwen35_gdn_prework as g
@@ -259,6 +283,22 @@ def gdn(block, x, before, live, seed):
     if not all(proof):
         raise RuntimeError(f"Unverified recurrent reconstruction {proof}")
 
+    if stream:
+        import stream_probe
+
+        return stream_probe.delta(
+            mx,
+            seed,
+            proof,
+            block,
+            x,
+            live,
+            before,
+            [ci["inputs"][0], ni["inputs"][1], args[4], args[3]],
+            g._qwen4_prefill,
+            full_controls=stream == "gates",
+        )
+
     def direct():
         return bulk_metal.direct(*args, **kw)
 
@@ -295,7 +335,7 @@ def gdn(block, x, before, live, seed):
     return dict(proof=proof, test=test, times=measure(mx, "gdn", seed, tasks))
 
 
-def install():
+def install(*, stream=None):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
     verify = bg._run_verify_cycle_chain
@@ -303,13 +343,13 @@ def install():
     @wraps(verify)
     def start(*args, **kwargs):
         bg._run_verify_cycle_chain = verify
-        attach()
+        attach(stream=stream)
         return verify(*args, **kwargs)
 
     bg._run_verify_cycle_chain = start
 
 
-def attach():
+def attach(*, stream=None):
     from mlx_vlm.models.qwen4_exp import language as q
     from omlx.patches import qwen35_gdn_prework as g
 
@@ -368,7 +408,9 @@ def attach():
             obj,
             x,
             "gdn",
-            lambda seed: gdn(obj, x, before, [y, cache[0], cache[1]], seed),
+            lambda seed: gdn(
+                obj, x, before, [y, cache[0], cache[1]], seed, stream=stream
+            ),
         )
         return y
 
@@ -376,8 +418,8 @@ def attach():
     def watch_experts(obj, x, *a, **kw):
         y = experts(obj, x, *a, **kw)
         info = current.get()
-        if info is not None and id(obj) in info[1]:
-            site(obj, x, "experts", lambda seed: moe(obj, x, y, seed))
+        if stream != "gates" and info is not None and id(obj) in info[1]:
+            site(obj, x, "experts", lambda seed: moe(obj, x, y, seed, stream=stream))
         return y
 
     q.Qwen4ExpModel.__call__ = outer

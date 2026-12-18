@@ -57,6 +57,9 @@ DIAGNOSTICS = {
     "hcrows": "H",
     "coldmap": "Y",
     "bulk": "K",
+    "streamcost": "7",
+    "gatecost": "8",
+    "gatepair": "9",
     "dispatch": "A",
     "downrows": "C",
     "mixer": "I",
@@ -66,6 +69,8 @@ DIAGNOSTICS = {
     "combinedtrace": "M",
     "readcost": "0",
     "overlap": "1",
+    "widthcost": "5",
+    "widthflip": "6",
     "depthcost": "E",
     "depthflip": "F",
     "ranktrace": "T",
@@ -267,10 +272,14 @@ def worker(k):
         import moe_graph
 
         moe_graph.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
-    if k == "K":
+    if k == "9":
+        import gate_path
+
+        gate_path.install()
+    if k in ("K", "7", "8"):
         import bulk_probe
 
-        bulk_probe.install()
+        bulk_probe.install(stream={"K": None, "7": "all", "8": "gates"}[k])
     if k == "Y":
         import cold_map
 
@@ -302,7 +311,7 @@ def worker(k):
             budget=k == "B",
             joint=k if k in ("H", "J", "C", "I", "N") else None,
         )
-    if k in ("M", "0", "1"):
+    if k in ("M", "0", "1", "5", "6"):
         import branch_probe
         import bucket_head
         import hc_path
@@ -313,6 +322,7 @@ def worker(k):
             False,
             joint=k if k == "1" else None,
             expert=(mixer_scope, draft_scope) if k in ("0", "1") else None,
+            width=(mixer_scope, draft_scope, k == "6") if k in ("5", "6") else None,
         )
     if k == "G":
         import branch_probe
@@ -538,7 +548,12 @@ def run(suite, ks, reuse_round=0):
 
         bucket_cases.run(one, record, control=suite == "bucketcheck")
         return
-    if suite == "bulk":
+    if suite == "gatepair":
+        import gate_path
+
+        gate_path.run(ks, one, record)
+        return
+    if suite in ("bulk", "streamcost", "gatecost"):
         import bulk_probe
 
         bulk_probe.run(ks, one, record)
@@ -601,10 +616,12 @@ def run(suite, ks, reuse_round=0):
         "combinedtrace",
         "readcost",
         "overlap",
+        "widthcost",
+        "widthflip",
     ):
         from branch_cases import jobs as rank_jobs, score, secondary_check
 
-        controls = ("bucket", "hc") if ks in ("M", "0", "1") else ()
+        controls = ("bucket", "hc") if ks in ("M", "0", "1", "5", "6") else ()
         marker = P(ks, "rank-on")
         path = P(ks, "rank-results")
         try:
@@ -1057,7 +1074,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, X: dynamic draft vocabulary, O: dynamic drafts plus mixer, G: Q8 draft score proof, Q: proposal coverage by prior scores, N: device launch controls, M: combined reference trajectory, 0: routed Q6 read controls, 1: shared expert overlap, 2/3/4: dynamic mixer control, shared top-k, both with active warmup, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, 7: streamed prefill layers, 8: full-length recurrent controls, 9: proved GDN tiles and retrieval pairs, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, X: dynamic draft vocabulary, O: dynamic drafts plus mixer, G: Q8 draft score proof, Q: proposal coverage by prior scores, N: device launch controls, M: combined reference trajectory, 0: routed Q6 read controls, 1: shared expert overlap, 2/3/4: dynamic mixer control, shared top-k, both with active warmup, 5/6: combined width pricing in paired orders, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."

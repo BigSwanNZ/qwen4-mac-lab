@@ -16,6 +16,7 @@ def install(
     dispatch=False,
     bands=False,
     expert=None,
+    width=None,
 ):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
@@ -36,6 +37,10 @@ def install(
     finish = bg._log_mtp_stats
     targets = bg._greedy_targets
     active = ContextVar("rank_window", default=None)
+    if width:
+        import width_probe
+
+        monitor = width_probe.watch(bg, active, width[1])
     if deep:
         import depth_probe
 
@@ -83,6 +88,10 @@ def install(
             if deep
             else {}
         )
+        if width:
+            details = width_probe.measure(
+                bg, batch, state, len(windows), width, monitor
+            )
         if probe:
             details = replay.prepare(bg, batch, state, len(windows))
         if budget:
@@ -131,6 +140,8 @@ def install(
             if prior.shape != (4, band_probe.VOCAB):
                 raise RuntimeError(f"Unexpected prior {prior.shape}")
             stats._band_prior = prior
+        if width:
+            details = width_probe.finish(details, batch, state, emitted, accepted)
         windows.append(([anchor.item(), copied, ids, accepted, emitted], details))
         return result
 
@@ -150,6 +161,8 @@ def install(
                 copies=int(stats.copy_cycles),
                 rejections=int(stats.rejects),
             )
+            if width:
+                result["width"] = width_probe.summarize(windows)
             if bands:
                 result["bands"] = band_probe.summarize(windows)
                 stats._band_prior = None

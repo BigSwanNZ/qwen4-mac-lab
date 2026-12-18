@@ -238,16 +238,20 @@ def install(proof=False):
             )
 
         data = live.get()
+        # Only a detached replay supplies a third field. Live requests still
+        # require exactly three proposals and four preceding target rows.
+        allowed = data[2] if data is not None and len(data) == 3 else 3
         if (
             data is None
             or data[1] is None
             or prepared_block is not None
-            or (state.depth if depth is None else depth) != 3
+            or (state.depth if depth is None else depth) != allowed
+            or allowed not in (1, 2, 3)
             or state.copy_drafts
             or state.boundary_emit_pending
         ):
             return run()
-        record, prior = data
+        record, prior = data[:2]
         lang = bg._mtp_language_model(batch.model)
         head = lang.lm_head
         if bound is None:
@@ -267,8 +271,8 @@ def install(proof=False):
             result = run()
         finally:
             selected.reset(token)
-        if record["calls"] != before + 3:
-            raise RuntimeError("Expected exactly three draft calls")
+        if record["calls"] != before + allowed:
+            raise RuntimeError("Unexpected number of draft calls")
         record["active"] += 1
         return result
 
