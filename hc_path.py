@@ -1,6 +1,7 @@
 """Two-row weight sharing, confined to the four-row greedy target in the lab."""
 
 from contextvars import ContextVar
+from contextlib import contextmanager
 from functools import wraps
 import json
 from pathlib import Path
@@ -79,9 +80,20 @@ def install(*, mixer=False):
         record["active"] += 1
         return result
 
+    @contextmanager
+    def scope(record):
+        nonlocal installed
+        if not installed:
+            patch()
+            installed = True
+        token = enabled.set(record)
+        try:
+            yield
+        finally:
+            enabled.reset(token)
+
     @wraps(verify)
     def cycle(batch, state, **kwargs):
-        nonlocal installed
         stats = state.stats
         if not hasattr(stats, "_lab_hc"):
             stats._lab_hc = (
@@ -103,14 +115,8 @@ def install(*, mixer=False):
         ):
             record["excluded"] += 1
             return verify(batch, state, **kwargs)
-        if not installed:
-            patch()
-            installed = True
-        token = enabled.set(record)
-        try:
+        with scope(record):
             return verify(batch, state, **kwargs)
-        finally:
-            enabled.reset(token)
 
     @wraps(log)
     def finish(uid, stats, reason):
@@ -122,3 +128,4 @@ def install(*, mixer=False):
     bg._call_backbone_captured = primary
     bg._run_verify_cycle_chain = cycle
     bg._log_mtp_stats = finish
+    return scope

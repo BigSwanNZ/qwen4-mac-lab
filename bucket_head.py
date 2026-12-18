@@ -285,3 +285,4 @@ def install(proof=False):
     bg._chain_next_drafts = propose
     bg._run_verify_cycle_chain = observe
     bg._log_mtp_stats = flush
+    return live

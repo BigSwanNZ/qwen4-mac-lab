@@ -6,6 +6,8 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[Routed reads and shared expert timing](docs/expert-reads.md)** · On six new tasks in both orders, the dynamic draft and paired mixer control gained 10.33% median generation and saved 7.19% of wall time after warmup. Moving the shared expert beside top-k changed generation by −0.07% relative to that control. Retire this scheduling change. Replaying the packed reads without the routed dots left just 0.35 ms between checked reads and full computation.
+
 **[GPU-selected draft vocabulary](docs/launch-and-drafts.md)** · Scoring a quarter of the Q8 draft rows raised median paired decode by 7.92%. With the paired mixer it rose **10.81%** over stock across 12 fresh greedy pairs. Mixed wall time fell 6.13%, code and prose time fell 8.50% and six previously seen complete answers took 10.15% less time. All 51 deterministic and 12 sampled pairs matched. Sampling bypassed both kernels. First use hurt short requests and long inputs still wait on prefill. Continue testing in isolation.
 
 **[Verifier dispatch and cooperative Metal kernels](docs/dispatch.md)** · Two-row Q8 mixers saved 0.392 ms in dependent replay. On six fresh prompts run in both orders, all 12 greedy responses matched, median paired decode rose 2.61% and total time fell 1.59%. The first short prompt was slower. All 32 matched-seed sampling pairs bypassed the kernel and agreed. Keep the installed path.
@@ -49,6 +51,7 @@ python3 -B joint_report.py
 python3 -B bulk_report.py
 python3 -B dispatch_report.py
 python3 -B launch_report.py
+python3 -B read_report.py
 python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py

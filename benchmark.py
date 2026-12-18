@@ -63,12 +63,15 @@ DIAGNOSTICS = {
     "launch": "N",
     "bands": "Q",
     "bucketproof": "G",
+    "combinedtrace": "M",
+    "readcost": "0",
+    "overlap": "1",
     "depthcost": "E",
     "depthflip": "F",
     "ranktrace": "T",
     "rank": "R",
 }
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVWZXO") | frozenset(
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVWZXO234") | frozenset(
     DIAGNOSTICS.values()
 )
 BASE = pathlib.Path(__file__).resolve().parent
@@ -272,11 +275,15 @@ def worker(k):
         import cold_map
 
         cold_map.install()
-    if k in ("W", "Z", "O"):
+    if k in ("W", "Z", "O", "2", "4"):
         import hc_path
 
-        hc_path.install(mixer=k in ("Z", "O"))
-    if k in ("X", "O"):
+        hc_path.install(mixer=k in ("Z", "O", "2", "4"))
+    if k in ("3", "4"):
+        import overlap_path
+
+        overlap_path.install()
+    if k in ("X", "O", "2", "4"):
         import bucket_head
 
         bucket_head.install()
@@ -294,6 +301,18 @@ def worker(k):
             bands=k == "Q",
             budget=k == "B",
             joint=k if k in ("H", "J", "C", "I", "N") else None,
+        )
+    if k in ("M", "0", "1"):
+        import branch_probe
+        import bucket_head
+        import hc_path
+
+        mixer_scope = hc_path.install(mixer=True)
+        draft_scope = bucket_head.install()
+        branch_probe.install(
+            False,
+            joint=k if k == "1" else None,
+            expert=(mixer_scope, draft_scope) if k in ("0", "1") else None,
         )
     if k == "G":
         import branch_probe
@@ -348,7 +367,9 @@ def worker(k):
     main()
 
 
-def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
+def launch(
+    k, children, proof=False, cold="", cycles="0", sample_probe=False, route=None
+):
     root = ROOT / k
     root.mkdir()
     (root / "models").mkdir()
@@ -371,6 +392,7 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         "Z": 3,
         "O": 3,
         "X": 3,
+        **dict.fromkeys("234", 3),
         **dict.fromkeys(DIAGNOSTICS.values(), 3),
         "o": 3,
         "q": 3,
@@ -477,6 +499,14 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
     else:
         raise RuntimeError("No local worker health signal")
     for g in (False, True):
+        if route and g:
+            import overlap_cases
+
+            record(
+                route,
+                overlap_cases.checked(one, k, overlap_cases.WARM, 90, 0, greedy=True),
+            )
+            continue
         if sample_probe and g:
             (root / "reference-mode").write_text("seed-sample")
         ask(k, "写一篇关于高层建筑材料追踪的文章，要求不少于1200字。", 90, True, g)
@@ -495,6 +525,14 @@ def score_probe(row, answer):
 
 
 def run(suite, ks, reuse_round=0):
+    if suite in ("routepair", "routecheck", "routecold"):
+        import overlap_cases
+
+        if suite != "routepair":
+            overlap_cases.controls(one, record, suite)
+        else:
+            overlap_cases.run(one, record)
+        return
     if suite in ("bucketlive", "bucketcheck"):
         import bucket_cases
 
@@ -560,9 +598,13 @@ def run(suite, ks, reuse_round=0):
         "launch",
         "bands",
         "bucketproof",
+        "combinedtrace",
+        "readcost",
+        "overlap",
     ):
         from branch_cases import jobs as rank_jobs, score, secondary_check
 
+        controls = ("bucket", "hc") if ks in ("M", "0", "1") else ()
         marker = P(ks, "rank-on")
         path = P(ks, "rank-results")
         try:
@@ -571,11 +613,16 @@ def run(suite, ks, reuse_round=0):
                     path.unlink(missing_ok=True)
                     if ks == "G":
                         P(ks, "bucket-results").unlink(missing_ok=True)
+                    for tag in controls:
+                        P(ks, tag + "-results").unlink(missing_ok=True)
+                        P(ks, tag + "-on").touch()
                     marker.touch()
                 row = one(ks, task, limit, 0)
                 row["ok"] = score(task[0], row["msg"].get("content") or "", expected)
                 if ks != "a":
                     row["branch"] = json.loads(path.read_text())
+                    for tag in controls:
+                        row[tag] = json.loads(P(ks, tag + "-results").read_text())
                     if ks == "G":
                         row["branch"]["bucket"] = json.loads(
                             P(ks, "bucket-results").read_text()
@@ -587,6 +634,8 @@ def run(suite, ks, reuse_round=0):
                 record(suite, row)
         finally:
             marker.unlink(missing_ok=True)
+            for tag in controls:
+                P(ks, tag + "-on").unlink(missing_ok=True)
         return
     if suite == "sparsepair":
         for rep in range(2):
@@ -977,6 +1026,9 @@ def benchmark():
             "mixseeds",
             "bucketlive",
             "bucketcheck",
+            "routepair",
+            "routecheck",
+            "routecold",
             "rankbase",
             "sparsebase",
             "sparsepair",
@@ -1005,7 +1057,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, X: dynamic draft vocabulary, O: dynamic drafts plus mixer, G: Q8 draft score proof, Q: proposal coverage by prior scores, N: device launch controls, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, X: dynamic draft vocabulary, O: dynamic drafts plus mixer, G: Q8 draft score proof, Q: proposal coverage by prior scores, N: device launch controls, M: combined reference trajectory, 0: routed Q6 read controls, 1: shared expert overlap, 2/3/4: dynamic mixer control, shared top-k, both with active warmup, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -1085,6 +1137,9 @@ def benchmark():
         "mixpair": "aZ",
         "mixseeds": "aZ",
         "bucketlive": "aZXO",
+        "routepair": "a234",
+        "routecheck": "a24",
+        "routecold": "a24",
         "bucketcheck": "aO",
         "rankbase": "a",
         "sparsebase": "a",
@@ -1103,6 +1158,12 @@ def benchmark():
         or len(ks) > 4
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
+        or (args.suite == "routepair" and ks != "a234")
+        or (args.suite in ("routecheck", "routecold") and ks != "a24")
+        or (
+            args.suite not in ("routepair", "routecheck", "routecold")
+            and set(ks) & set("234")
+        )
         or (args.suite == "bucketlive" and ks != "aZXO")
         or (args.suite == "bucketcheck" and ks != "aO")
         or (args.suite not in ("bucketlive", "bucketcheck") and set(ks) & set("XO"))
@@ -1226,6 +1287,9 @@ def execute(ks, args):
                 if args.cycle_trace
                 else "0",
                 sample_probe=k == "s" and args.suite == "daily",
+                route=args.suite
+                if args.suite in ("routepair", "routecheck", "routecold")
+                else None,
             )
         if args.suite == "local":
             local_batch(ks, args.prompts)

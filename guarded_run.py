@@ -32,9 +32,14 @@ def main():
         variants.add_argument("--variants", default="")
         variants.add_argument("--suite", default="smoke")
         known, _ = variants.parse_known_args(args)
-        count = len(known.variants) or (
-            4 if known.suite in ("screen", "bucketlive") else 2
-        )
+        defaults = {
+            "screen": 4,
+            "bucketlive": 4,
+            "routepair": 4,
+            "routecheck": 3,
+            "routecold": 3,
+        }
+        count = len(known.variants) or defaults.get(known.suite, 2)
         if reason := sweep.guard(extra_workers=max(0, count - 2)):
             print("deferred:", reason, file=sys.stderr)
             return 75

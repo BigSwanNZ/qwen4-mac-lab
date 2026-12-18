@@ -209,6 +209,8 @@ def measure(
     down=False,
     mixer=False,
     launch=False,
+    expert=None,
+    overlap=False,
 ):
     if site not in SITES:
         return {}
@@ -223,7 +225,7 @@ def measure(
         or bg._live_processors(bg._proc_list(batch), 4)
     ):
         raise RuntimeError("Expected a plain depth-three head")
-    if sum(map(bool, (hc, down, mixer, dispatch, launch))) > 1:
+    if sum(map(bool, (hc, down, mixer, dispatch, launch, expert))) > 1:
         raise ValueError("Use a single replay family")
     factory, arms, order = Tap, tuple(ARMS), schedule
     if hc:
@@ -238,6 +240,22 @@ def measure(
         import mixer_rows
 
         factory, arms, order = mixer_rows.Trial, mixer_rows.ARMS, mixer_rows.schedule
+    if overlap and not expert:
+        raise ValueError("Overlap requires combined scopes")
+    receipts = launch or (expert and not overlap)
+    if expert:
+        import read_probe
+
+        module = read_probe
+        if overlap:
+            import overlap_probe
+
+            module = overlap_probe
+        factory, arms, order = module.Trial, module.ARMS, module.schedule
+        align = int(getattr(batch.model, "_omlx_mtp_commit_align", 0) or 0)
+        dist = align - len(batch.tokens[0]) % align if align else 0
+        if state.boundary_emit_pending or 0 < dist <= 4:
+            raise RuntimeError("Cannot replay across an alignment boundary")
     if launch:
         import launch_probe
 
@@ -263,6 +281,12 @@ def measure(
     bank = defaultdict(list)
 
     def run(arm, proof, accepted=1):
+        if expert:
+            with read_probe.combined(expert):
+                return replay(arm, proof, accepted)
+        return replay(arm, proof, accepted)
+
+    def replay(arm, proof, accepted):
         cache = copy_cache(source)
         s = copy(state)
         s.mtp_cache = copy_cache(state.mtp_cache)
@@ -279,7 +303,7 @@ def measure(
             if dispatch:
                 tap.built()
             targets = bg._greedy_targets(bg._logprobs(first[0][0]))
-            if launch:
+            if receipts:
                 mx.eval(targets, first[1], tap.marks)
                 boundary = len(tap.marks)
             else:
@@ -302,14 +326,14 @@ def measure(
             left = snapshot(mx, cache, first)
         following = mx.concatenate([committed[-1:], s.drafts])[None, :]
         second = forward(bg, model, following, cache)
-        if launch:
+        if receipts:
             mx.eval(second[0], second[1], tap.marks[boundary:])
         else:
             mx.eval(second[0], second[1])
         rollback(bg, model, cache, second, base + accepted + 1, 4, 3)
         mx.synchronize()
         end = clock()
-        if launch:
+        if receipts:
             tap.finish()
         if (
             s.hist_offset != state.hist_offset + accepted + 1
@@ -358,12 +382,16 @@ def measure(
     if launch:
         result["receipts"] = bank["receipts"]
         result["bytes"] = bank["bytes"]
-    if hc or down or mixer:
+    if expert and not overlap:
+        result["receipts"] = bank["receipts"]
+    if hc or down or mixer or expert:
         prefixes = ("pair", "quad")
         if down:
             prefixes = down_rows.PREFIXES
         if mixer:
             prefixes = mixer_rows.PREFIXES
+        if expert:
+            prefixes = module.PREFIXES
         result["prefixes"] = []
         for count in (0, 2, 3):
             ref, dref, _ = run("native", True, count)

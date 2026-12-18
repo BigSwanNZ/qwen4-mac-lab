@@ -7,14 +7,23 @@ import json
 from pathlib import Path
 
 
-def install(probe, *, budget=False, joint=None, deep=None, dispatch=False, bands=False):
+def install(
+    probe,
+    *,
+    budget=False,
+    joint=None,
+    deep=None,
+    dispatch=False,
+    bands=False,
+    expert=None,
+):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
     if bands:
         import band_probe
     if dispatch:
         import dispatch_probe
-    if joint:
+    if joint or expert:
         import joint_probe
     if budget:
         import verifier_budget
@@ -78,7 +87,7 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False, bands
             details = replay.prepare(bg, batch, state, len(windows))
         if budget:
             details = verifier_budget.measure(bg, batch, state, len(windows))
-        if joint:
+        if joint or expert:
             details = joint_probe.measure(
                 bg,
                 batch,
@@ -88,6 +97,8 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False, bands
                 down=joint == "C",
                 mixer=joint == "I",
                 launch=joint == "N",
+                expert=expert,
+                overlap=joint == "1",
             )
         if dispatch:
             details = dispatch_probe.prepare(bg, batch, state, len(windows))
@@ -150,7 +161,7 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False, bands
                 result.update(replay.summarize(windows))
             if budget:
                 result["budget"] = [data for _, data in windows if data]
-            if joint:
+            if joint or expert:
                 result["joint"] = [data for _, data in windows if data]
             Path("rank-results").write_text(json.dumps(result, allow_nan=False))
         return finish(uid, stats, reason)
