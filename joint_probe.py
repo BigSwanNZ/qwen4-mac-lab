@@ -198,7 +198,9 @@ class Tap:
         self.verify()
 
 
-def measure(bg, batch, state, site, *, hc=False):
+def measure(
+    bg, batch, state, site, *, hc=False, dispatch=False, down=False, mixer=False
+):
     if site not in SITES:
         return {}
     import mlx.core as mx
@@ -212,11 +214,29 @@ def measure(bg, batch, state, site, *, hc=False):
         or bg._live_processors(bg._proc_list(batch), 4)
     ):
         raise RuntimeError("Expected a plain depth-three head")
+    if sum(map(bool, (hc, down, mixer, dispatch))) > 1:
+        raise ValueError("Use a single replay family")
     factory, arms, order = Tap, tuple(ARMS), schedule
     if hc:
         import hc_rows
 
         factory, arms, order = hc_rows.Trial, hc_rows.ARMS, hc_rows.schedule
+    if down:
+        import down_rows
+
+        factory, arms, order = down_rows.Trial, down_rows.ARMS, down_rows.schedule
+    if mixer:
+        import mixer_rows
+
+        factory, arms, order = mixer_rows.Trial, mixer_rows.ARMS, mixer_rows.schedule
+    if dispatch:
+        import dispatch_probe
+
+        factory, arms, order = (
+            dispatch_probe.Trial,
+            dispatch_probe.ARMS,
+            dispatch_probe.schedule,
+        )
     model = batch.model
     head = bg._mtp_language_model(model).lm_head
     source = batch.prompt_cache
@@ -239,6 +259,8 @@ def measure(bg, batch, state, site, *, hc=False):
             begin = clock()
             first = forward(bg, model, inputs, cache)
             host = clock()
+            if dispatch:
+                tap.built()
             targets = bg._greedy_targets(bg._logprobs(first[0][0]))
             mx.eval(targets, first[1])
             pivot = clock()
@@ -279,11 +301,18 @@ def measure(bg, batch, state, site, *, hc=False):
             saved = [mx.array(v) for v in extra]
             mx.eval(saved)
             return left + snapshot(mx, cache, second), saved, len(tap.tests)
-        return [host - begin, pivot - host, submitted - pivot, end - submitted]
+        spans = [host - begin, pivot - host, submitted - pivot, end - submitted]
+        if dispatch:
+            spans.append(tap.delay)
+        return spans
 
-    ref, dref, _ = run("native", True)
+    if dispatch:
+        # The first sparse verification at a new length can force kernel checks.
+        # Pay that setup before counting explicit evaluation calls in all arms.
+        run(arms[0], False)
+    ref, dref, _ = run(arms[0] if dispatch else "native", True)
     checks = []
-    for arm in ("capture", *arms[1:]):
+    for arm in arms[1:] if dispatch else ("capture", *arms[1:]):
         other, ds, pre = run(arm, True)
         hits = check(mx, ref, other)
         passed = [equal(mx, a, b) for a, b in zip(dref, ds, strict=True)]
@@ -298,12 +327,19 @@ def measure(bg, batch, state, site, *, hc=False):
     ]:
         raise RuntimeError("Source moved")
     result = dict(site=site, proof=checks, times=timings)
-    if hc:
+    if dispatch:
+        result["calls"] = bank["calls"]
+    if hc or down or mixer:
+        prefixes = ("pair", "quad")
+        if down:
+            prefixes = down_rows.PREFIXES
+        if mixer:
+            prefixes = mixer_rows.PREFIXES
         result["prefixes"] = []
         for count in (0, 2, 3):
             ref, dref, _ = run("native", True, count)
             # Use a matching proof bank even if the controlled fold length changes.
-            for arm in ("pair", "quad"):
+            for arm in prefixes:
                 other, ds, pre = run(arm, True, count)
                 hits = check(mx, ref, other)
                 matched = [equal(mx, a, b) for a, b in zip(dref, ds, strict=True)]

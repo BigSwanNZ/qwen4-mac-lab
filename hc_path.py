@@ -12,7 +12,7 @@ def allow(greedy, width, copied, distance):
     return greedy and width == 3 and not copied and (not distance or distance > 4)
 
 
-def install():
+def install(*, mixer=False):
     import mlx.core as mx
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
@@ -46,6 +46,21 @@ def install():
             record["calls"] += 1
             return out
 
+        if mixer:
+            import mixer_rows
+
+            original = h._kernel_norm_down
+
+            @wraps(original)
+            def down(*args):
+                record = active.get()
+                if record is None:
+                    return original(*args)
+                output = mixer_rows.project(h, mx, mixer_rows.TILES["pairteams"], *args)
+                record["down"] = record.get("down", 0) + 1
+                return output
+
+            h._kernel_norm_down = down
         h._kernel_up_mix = route
 
     @wraps(forward)
@@ -59,7 +74,7 @@ def install():
             result = forward(model, inputs, cache, *args, **kwargs)
         finally:
             active.reset(token)
-        if record["calls"] != prev + 81:
+        if record["calls"] != prev + 81 or (mixer and record.get("down") != prev + 81):
             raise RuntimeError("Incomplete four-row kernel coverage")
         record["active"] += 1
         return result

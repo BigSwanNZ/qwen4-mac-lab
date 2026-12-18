@@ -57,12 +57,15 @@ DIAGNOSTICS = {
     "hcrows": "H",
     "coldmap": "Y",
     "bulk": "K",
+    "dispatch": "A",
+    "downrows": "C",
+    "mixer": "I",
     "depthcost": "E",
     "depthflip": "F",
     "ranktrace": "T",
     "rank": "R",
 }
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVW") | frozenset(DIAGNOSTICS.values())
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVWZ") | frozenset(DIAGNOSTICS.values())
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -264,22 +267,23 @@ def worker(k):
         import cold_map
 
         cold_map.install()
-    if k == "W":
+    if k in ("W", "Z"):
         import hc_path
 
-        hc_path.install()
+        hc_path.install(mixer=k == "Z")
     if k == "V":
         import sparse_path
 
         sparse_path.install()
-    if k in ("T", "R", "B", "J", "H", "E", "F"):
+    if k in ("T", "R", "B", "J", "H", "E", "F", "A", "C", "I"):
         import branch_probe
 
         branch_probe.install(
             k == "R",
             deep=k if k in ("E", "F") else None,
+            dispatch=k == "A",
             budget=k == "B",
-            joint=k if k in ("H", "J") else None,
+            joint=k if k in ("H", "J", "C", "I") else None,
         )
     if k == "S":
         import sparse_probe
@@ -348,6 +352,7 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         "P": 3,
         "V": 3,
         "W": 3,
+        "Z": 3,
         **dict.fromkeys(DIAGNOSTICS.values(), 3),
         "o": 3,
         "q": 3,
@@ -494,20 +499,24 @@ def run(suite, ks, reuse_round=0):
         finally:
             marker.unlink(missing_ok=True)
         return
-    if suite == "hcpair":
-        import hc_cases
+    if suite in ("hcpair", "mixpair", "mixseeds"):
+        if suite != "hcpair":
+            import mixer_cases as cases
+        else:
+            import hc_cases as cases
 
-        path = P("W", "hc-results")
-        marker = P("W", "hc-on")
+        path = P(ks[1], "hc-results")
+        marker = P(ks[1], "hc-on")
         marker.touch()
         try:
-            for task, limit, expected, rep, greedy, k in hc_cases.plan():
+            plan = cases.seeded_plan if suite == "mixseeds" else cases.plan
+            for task, limit, expected, rep, greedy, k in plan():
                 path.unlink(missing_ok=True)
                 row = one(k, task, limit, rep, greedy=greedy)
-                row["ok"] = hc_cases.score(
+                row["ok"] = cases.score(
                     task[0], row["msg"].get("content") or "", expected
                 )
-                if k == "W":
+                if k == ks[1]:
                     row["hc"] = json.loads(path.read_text())
                 record(suite, row)
         finally:
@@ -522,6 +531,9 @@ def run(suite, ks, reuse_round=0):
         "hcrows",
         "depthcost",
         "depthflip",
+        "dispatch",
+        "downrows",
+        "mixer",
     ):
         from branch_cases import jobs as rank_jobs, score, secondary_check
 
@@ -929,6 +941,8 @@ def benchmark():
             "reuse",
             *DIAGNOSTICS,
             "hcpair",
+            "mixpair",
+            "mixseeds",
             "rankbase",
             "sparsebase",
             "sparsepair",
@@ -957,7 +971,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -1034,6 +1048,8 @@ def benchmark():
         "reuse": "p",
         **DIAGNOSTICS,
         "hcpair": "aW",
+        "mixpair": "aZ",
+        "mixseeds": "aZ",
         "rankbase": "a",
         "sparsebase": "a",
         "sparsepair": "aV",
@@ -1051,6 +1067,8 @@ def benchmark():
         or len(ks) > 4
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
+        or ("Z" in ks) != (args.suite in ("mixpair", "mixseeds"))
+        or (args.suite in ("mixpair", "mixseeds") and ks != "aZ")
         or ("W" in ks) != (args.suite == "hcpair")
         or (args.suite == "hcpair" and ks != "aW")
         or (args.suite == "sparsepair" and ks != "aV")

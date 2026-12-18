@@ -148,10 +148,20 @@ def metrics(pairs):
     )
 
 
-def online(rows):
+def online(rows, *, mixer=False, seeded=False):
+    if mixer:
+        import mixer_cases as cases
+
+        suite, candidate = "mixpair", "Z"
+    else:
+        cases, suite, candidate = hc_cases, "hcpair", "W"
+    plan = cases.plan
+    if seeded:
+        require(mixer, "Missing seeded suite")
+        plan, suite = cases.seeded_plan, "mixseeds"
     groups = defaultdict(dict)
-    for row, (task, n, _, rep, greedy, k) in zip(rows, hc_cases.plan(), strict=True):
-        validate(row, row, "hcpair", k, rep, ["hc"] if k == "W" else [])
+    for row, (task, n, _, rep, greedy, k) in zip(rows, plan(), strict=True):
+        validate(row, row, suite, k, rep, ["hc"] if k == candidate else [])
         require(
             row["name"] == task[0]
             and row["n"] == n
@@ -171,10 +181,14 @@ def online(rows):
             and row["finish"] == "stop",
             "Invalid paired workload",
         )
-        if k == "W":
+        if k == candidate:
             counts = row["hc"]
+            fields = {"active", "excluded", "calls"}
+            if mixer and greedy:
+                fields.add("down")
             require(
-                set(counts) == {"active", "excluded", "calls"}
+                set(counts) == fields
+                and ("down" not in fields or counts["down"] == counts["calls"])
                 and all(natural(x) for x in counts.values())
                 and counts["active"] + counts["excluded"] == row["cycles"]
                 and counts["calls"] == 81 * counts["active"]
@@ -185,15 +199,25 @@ def online(rows):
 
     subsets = defaultdict(list)
     for (greedy, name, rep), group in groups.items():
-        x, y = group["a"], group["W"]
+        x, y = group["a"], group[candidate]
         require(x["p"] == y["p"], "Prompt length changed")
+        if greedy or seeded:
+            validate(y, x, suite, candidate, rep, ["hc"])
         if greedy:
-            validate(y, x, "hcpair", "W", rep, ["hc"])
+            if mixer and not seeded:
+                if name in ("rolling", "shadow", "archive"):
+                    subsets["extended"].append((x, y))
+                if name in ("steps", "shelves"):
+                    subsets["short"].append((x, y))
             for key in ("greedy", name, "pass" + str(rep)):
                 subsets[key].append((x, y))
         else:
             subsets["sample"].append((x, y))
-    return {k: metrics(v) for k, v in subsets.items()}
+    result = {k: metrics(v) for k, v in subsets.items()}
+    if mixer:
+        for data in result.values():
+            data["z"] = data.pop("w")
+    return result
 
 
 def cold(rows, paired):

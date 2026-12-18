@@ -182,6 +182,11 @@ class Trial:
                     self.tests.append(same(a, b))
         return out
 
+    def run_down(self, h, down, args):
+        if self.arm.startswith(("split", "paired")):
+            return split_down(h, self.mx, int(self.arm[-1]), *args)
+        return down(*args)
+
     @contextmanager
     def install(self, g, q, head):
         if self.arm == "native":
@@ -197,9 +202,7 @@ class Trial:
                 return down(*args)
 
             def run():
-                if self.arm.startswith(("split", "paired")):
-                    return split_down(h, self.mx, int(self.arm[-1]), *args)
-                return down(*args)
+                return self.run_down(h, down, args)
 
             return self.stage(0, [flat, *(operands or ())], run, 3)
 
@@ -232,7 +235,7 @@ class Trial:
                 restore.enter_context(
                     patch.object(h, "_down_rps", lambda n: 4 if n == 4 else rps(n))
                 )
-            if self.arm.startswith("wide"):
+            if self.arm in ("wide", "wide4"):
                 restore.enter_context(
                     patch.object(
                         h, "_up_outputs", lambda n: 128 if n == 4 else outputs(n)

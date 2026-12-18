@@ -7,9 +7,11 @@ import json
 from pathlib import Path
 
 
-def install(probe, *, budget=False, joint=None, deep=None):
+def install(probe, *, budget=False, joint=None, deep=None, dispatch=False):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
+    if dispatch:
+        import dispatch_probe
     if joint:
         import joint_probe
     if budget:
@@ -76,12 +78,24 @@ def install(probe, *, budget=False, joint=None, deep=None):
             details = verifier_budget.measure(bg, batch, state, len(windows))
         if joint:
             details = joint_probe.measure(
-                bg, batch, state, len(windows), hc=joint == "H"
+                bg,
+                batch,
+                state,
+                len(windows),
+                hc=joint == "H",
+                down=joint == "C",
+                mixer=joint == "I",
             )
+        if dispatch:
+            details = dispatch_probe.prepare(bg, batch, state, len(windows))
         captured = []
         token = active.set(captured)
         try:
-            result = chain(batch, state, **kwargs)
+            if dispatch:
+                with dispatch_probe.observe(stats, details, copied):
+                    result = chain(batch, state, **kwargs)
+            else:
+                result = chain(batch, state, **kwargs)
         finally:
             active.reset(token)
         accepted = int(stats.accepts + stats.copy_accepted - prev)
@@ -115,6 +129,8 @@ def install(probe, *, budget=False, joint=None, deep=None):
                 copies=int(stats.copy_cycles),
                 rejections=int(stats.rejects),
             )
+            if dispatch:
+                result["dispatch"] = dispatch_probe.summarize(windows)
             if deep:
                 result["depth"] = depth_probe.summarize(windows)
             if probe:
