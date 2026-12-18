@@ -60,12 +60,17 @@ DIAGNOSTICS = {
     "dispatch": "A",
     "downrows": "C",
     "mixer": "I",
+    "launch": "N",
+    "bands": "Q",
+    "bucketproof": "G",
     "depthcost": "E",
     "depthflip": "F",
     "ranktrace": "T",
     "rank": "R",
 }
-VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVWZ") | frozenset(DIAGNOSTICS.values())
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVWZXO") | frozenset(
+    DIAGNOSTICS.values()
+)
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -267,24 +272,35 @@ def worker(k):
         import cold_map
 
         cold_map.install()
-    if k in ("W", "Z"):
+    if k in ("W", "Z", "O"):
         import hc_path
 
-        hc_path.install(mixer=k == "Z")
+        hc_path.install(mixer=k in ("Z", "O"))
+    if k in ("X", "O"):
+        import bucket_head
+
+        bucket_head.install()
     if k == "V":
         import sparse_path
 
         sparse_path.install()
-    if k in ("T", "R", "B", "J", "H", "E", "F", "A", "C", "I"):
+    if k in ("T", "R", "B", "J", "H", "E", "F", "A", "C", "I", "N", "Q"):
         import branch_probe
 
         branch_probe.install(
             k == "R",
             deep=k if k in ("E", "F") else None,
             dispatch=k == "A",
+            bands=k == "Q",
             budget=k == "B",
-            joint=k if k in ("H", "J", "C", "I") else None,
+            joint=k if k in ("H", "J", "C", "I", "N") else None,
         )
+    if k == "G":
+        import branch_probe
+        import bucket_head
+
+        branch_probe.install(False)
+        bucket_head.install(proof=True)
     if k == "S":
         import sparse_probe
 
@@ -353,6 +369,8 @@ def launch(k, children, proof=False, cold="", cycles="0", sample_probe=False):
         "V": 3,
         "W": 3,
         "Z": 3,
+        "O": 3,
+        "X": 3,
         **dict.fromkeys(DIAGNOSTICS.values(), 3),
         "o": 3,
         "q": 3,
@@ -477,6 +495,11 @@ def score_probe(row, answer):
 
 
 def run(suite, ks, reuse_round=0):
+    if suite in ("bucketlive", "bucketcheck"):
+        import bucket_cases
+
+        bucket_cases.run(one, record, control=suite == "bucketcheck")
+        return
     if suite == "bulk":
         import bulk_probe
 
@@ -534,6 +557,9 @@ def run(suite, ks, reuse_round=0):
         "dispatch",
         "downrows",
         "mixer",
+        "launch",
+        "bands",
+        "bucketproof",
     ):
         from branch_cases import jobs as rank_jobs, score, secondary_check
 
@@ -543,11 +569,17 @@ def run(suite, ks, reuse_round=0):
             for task, limit, expected in rank_jobs():
                 if ks != "a":
                     path.unlink(missing_ok=True)
+                    if ks == "G":
+                        P(ks, "bucket-results").unlink(missing_ok=True)
                     marker.touch()
                 row = one(ks, task, limit, 0)
                 row["ok"] = score(task[0], row["msg"].get("content") or "", expected)
                 if ks != "a":
                     row["branch"] = json.loads(path.read_text())
+                    if ks == "G":
+                        row["branch"]["bucket"] = json.loads(
+                            P(ks, "bucket-results").read_text()
+                        )
                     if ks == "R":
                         row["branch"]["secondary"] = secondary_check(
                             task[0], row["msg"].get("content") or "", expected
@@ -943,6 +975,8 @@ def benchmark():
             "hcpair",
             "mixpair",
             "mixseeds",
+            "bucketlive",
+            "bucketcheck",
             "rankbase",
             "sparsebase",
             "sparsepair",
@@ -971,7 +1005,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, X: dynamic draft vocabulary, O: dynamic drafts plus mixer, G: Q8 draft score proof, Q: proposal coverage by prior scores, N: device launch controls, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -1050,6 +1084,8 @@ def benchmark():
         "hcpair": "aW",
         "mixpair": "aZ",
         "mixseeds": "aZ",
+        "bucketlive": "aZXO",
+        "bucketcheck": "aO",
         "rankbase": "a",
         "sparsebase": "a",
         "sparsepair": "aV",
@@ -1067,7 +1103,10 @@ def benchmark():
         or len(ks) > 4
         or set(ks) - VARIANTS
         or (set(ks) & set("lt") and args.suite != "followup")
-        or ("Z" in ks) != (args.suite in ("mixpair", "mixseeds"))
+        or (args.suite == "bucketlive" and ks != "aZXO")
+        or (args.suite == "bucketcheck" and ks != "aO")
+        or (args.suite not in ("bucketlive", "bucketcheck") and set(ks) & set("XO"))
+        or ("Z" in ks) != (args.suite in ("mixpair", "mixseeds", "bucketlive"))
         or (args.suite in ("mixpair", "mixseeds") and ks != "aZ")
         or ("W" in ks) != (args.suite == "hcpair")
         or (args.suite == "hcpair" and ks != "aW")

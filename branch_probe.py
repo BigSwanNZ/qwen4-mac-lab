@@ -7,9 +7,11 @@ import json
 from pathlib import Path
 
 
-def install(probe, *, budget=False, joint=None, deep=None, dispatch=False):
+def install(probe, *, budget=False, joint=None, deep=None, dispatch=False, bands=False):
     from omlx.patches.mlx_lm_mtp import batch_generator as bg
 
+    if bands:
+        import band_probe
     if dispatch:
         import dispatch_probe
     if joint:
@@ -36,7 +38,7 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False):
         out = targets(logprobs)
         window = active.get()
         if window is not None:
-            window.append(out)
+            window.append(logprobs if bands else out)
         return out
 
     @wraps(chain)
@@ -85,9 +87,12 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False):
                 hc=joint == "H",
                 down=joint == "C",
                 mixer=joint == "I",
+                launch=joint == "N",
             )
         if dispatch:
             details = dispatch_probe.prepare(bg, batch, state, len(windows))
+        if bands:
+            details = band_probe.observe(bg, stats, state, batch, copied)
         captured = []
         token = active.set(captured)
         try:
@@ -110,6 +115,11 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False):
         if probe:
             (raw,) = captured
             replay.measure(details, copied, ids, raw.tolist(), accepted, emitted)
+        if bands and not copied:
+            (prior,) = captured
+            if prior.shape != (4, band_probe.VOCAB):
+                raise RuntimeError(f"Unexpected prior {prior.shape}")
+            stats._band_prior = prior
         windows.append(([anchor.item(), copied, ids, accepted, emitted], details))
         return result
 
@@ -129,6 +139,9 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False):
                 copies=int(stats.copy_cycles),
                 rejections=int(stats.rejects),
             )
+            if bands:
+                result["bands"] = band_probe.summarize(windows)
+                stats._band_prior = None
             if dispatch:
                 result["dispatch"] = dispatch_probe.summarize(windows)
             if deep:
@@ -142,7 +155,7 @@ def install(probe, *, budget=False, joint=None, deep=None, dispatch=False):
             Path("rank-results").write_text(json.dumps(result, allow_nan=False))
         return finish(uid, stats, reason)
 
-    if probe:
+    if probe or bands:
         bg._greedy_targets = capture
     bg._run_verify_cycle_chain = observe
     bg._log_mtp_stats = flush

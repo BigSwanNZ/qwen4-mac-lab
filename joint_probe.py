@@ -199,7 +199,16 @@ class Tap:
 
 
 def measure(
-    bg, batch, state, site, *, hc=False, dispatch=False, down=False, mixer=False
+    bg,
+    batch,
+    state,
+    site,
+    *,
+    hc=False,
+    dispatch=False,
+    down=False,
+    mixer=False,
+    launch=False,
 ):
     if site not in SITES:
         return {}
@@ -214,7 +223,7 @@ def measure(
         or bg._live_processors(bg._proc_list(batch), 4)
     ):
         raise RuntimeError("Expected a plain depth-three head")
-    if sum(map(bool, (hc, down, mixer, dispatch))) > 1:
+    if sum(map(bool, (hc, down, mixer, dispatch, launch))) > 1:
         raise ValueError("Use a single replay family")
     factory, arms, order = Tap, tuple(ARMS), schedule
     if hc:
@@ -229,6 +238,14 @@ def measure(
         import mixer_rows
 
         factory, arms, order = mixer_rows.Trial, mixer_rows.ARMS, mixer_rows.schedule
+    if launch:
+        import launch_probe
+
+        factory, arms, order = (
+            launch_probe.Trial,
+            launch_probe.ARMS,
+            launch_probe.schedule,
+        )
     if dispatch:
         import dispatch_probe
 
@@ -262,7 +279,11 @@ def measure(
             if dispatch:
                 tap.built()
             targets = bg._greedy_targets(bg._logprobs(first[0][0]))
-            mx.eval(targets, first[1])
+            if launch:
+                mx.eval(targets, first[1], tap.marks)
+                boundary = len(tap.marks)
+            else:
+                mx.eval(targets, first[1])
             pivot = clock()
             # Controlled prefix. Submit drafts before target rollback, as on
             # the active worker. Auxiliary proofs also cover other lengths.
@@ -281,10 +302,15 @@ def measure(
             left = snapshot(mx, cache, first)
         following = mx.concatenate([committed[-1:], s.drafts])[None, :]
         second = forward(bg, model, following, cache)
-        mx.eval(second[0], second[1])
+        if launch:
+            mx.eval(second[0], second[1], tap.marks[boundary:])
+        else:
+            mx.eval(second[0], second[1])
         rollback(bg, model, cache, second, base + accepted + 1, 4, 3)
         mx.synchronize()
         end = clock()
+        if launch:
+            tap.finish()
         if (
             s.hist_offset != state.hist_offset + accepted + 1
             or len(s.draft_lps) != 3
@@ -329,6 +355,9 @@ def measure(
     result = dict(site=site, proof=checks, times=timings)
     if dispatch:
         result["calls"] = bank["calls"]
+    if launch:
+        result["receipts"] = bank["receipts"]
+        result["bytes"] = bank["bytes"]
     if hc or down or mixer:
         prefixes = ("pair", "quad")
         if down:

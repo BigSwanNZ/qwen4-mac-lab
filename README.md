@@ -6,6 +6,8 @@
 
 A local inference lab for Qwen4 on Apple silicon. It measures speculative decoding, replays the target verifier to locate costs and checks returned messages before accepting a speed claim.
 
+**[GPU-selected draft vocabulary](docs/launch-and-drafts.md)** · Scoring a quarter of the Q8 draft rows raised median paired decode by 7.92%. With the paired mixer it rose **10.81%** over stock across 12 fresh greedy pairs. Mixed wall time fell 6.13%, code and prose time fell 8.50% and six previously seen complete answers took 10.15% less time. All 51 deterministic and 12 sampled pairs matched. Sampling bypassed both kernels. First use hurt short requests and long inputs still wait on prefill. Continue testing in isolation.
+
 **[Verifier dispatch and cooperative Metal kernels](docs/dispatch.md)** · Two-row Q8 mixers saved 0.392 ms in dependent replay. On six fresh prompts run in both orders, all 12 greedy responses matched, median paired decode rose 2.61% and total time fell 1.59%. The first short prompt was slower. All 32 matched-seed sampling pairs bypassed the kernel and agreed. Keep the installed path.
 
 **[Cold projections and deeper drafts](docs/bulk-and-depth.md)** · Across 402 starts after full accepts, three more drafts added 9.92 ms per paired chain. Even perfect hindsight produced an estimated 5.10% median local gain. The prefill probe found most of the expert and recurrent block time in projections. Keep the original kernels and depth three.
@@ -46,6 +48,7 @@ python3 -B rollback_report.py
 python3 -B joint_report.py
 python3 -B bulk_report.py
 python3 -B dispatch_report.py
+python3 -B launch_report.py
 python3 -B branch_report.py
 python3 -B sparse_report.py
 python3 -B prefill_report.py
