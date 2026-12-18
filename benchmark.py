@@ -17,9 +17,68 @@ import tempfile
 import contextlib
 import re
 from schedule_qwen4 import POLICIES
+from cases import (
+    coding_series,
+    mixed_jobs,
+    pair_jobs,
+    reuse_jobs,
+    sparse_jobs,
+    score_mixed,
+    cold_document,
+    code_contract,
+    followup,
+    series,
+    COMPLETE,
+    OPEN,
+    quality_cases,
+    verify,
+    longjob,
+    document,
+)
 
-from cases import COMPLETE, OPEN, quality_cases, verify, longjob, document
+HEADS = {
+    "h": "compact",
+    "j": "wide",
+    "k": "full",
+    "v": "compact",
+    "w": "wide",
+    "z": "full",
+}
 
+RC_VARIANTS = frozenset("efivwzyn")
+DIAGNOSTICS = {
+    "gdn": "D",
+    "latency": "L",
+    "ceiling": "U",
+    "sparse": "S",
+    "sparseedge": "S",
+    "moebudget": "B",
+    "joint": "J",
+    "hcrows": "H",
+    "coldmap": "Y",
+    "bulk": "K",
+    "streamcost": "7",
+    "gatecost": "8",
+    "gatepair": "9",
+    "dispatch": "A",
+    "downrows": "C",
+    "mixer": "I",
+    "launch": "N",
+    "bands": "Q",
+    "bucketproof": "G",
+    "combinedtrace": "M",
+    "readcost": "0",
+    "overlap": "1",
+    "widthcost": "5",
+    "widthflip": "6",
+    "depthcost": "E",
+    "depthflip": "F",
+    "ranktrace": "T",
+    "rank": "R",
+}
+VARIANTS = frozenset("abcdefgiumxhjkvwzrynsltpoqPVWZXO234") | frozenset(
+    DIAGNOSTICS.values()
+)
 BASE = pathlib.Path(__file__).resolve().parent
 P = pathlib.Path
 ROOT = P.cwd()
@@ -133,6 +192,40 @@ def one(k, task, n, rep, greedy=True):
         cached=u.get("prompt_tokens_details", {}).get("cached_tokens", 0),
         msg=msg,
     )
+    traces = re.findall(r"^LAB_WINDOWS=(.*)$", s, flags=re.MULTILINE)
+    if traces:
+        if len(traces) != 1:
+            raise RuntimeError("Multiple traces for a single response")
+        y["trace"] = json.loads(traces[0])
+    if k in "ryns":
+        y["reference_ready"] = ("LAB_REFERENCE_READY=" + name.split("-")[0]) in s
+        y["reference_proposed"] = sum(
+            map(int, re.findall(r"LAB_REFERENCE_LENGTH=(\d+)", s))
+        )
+        y["ref_windows"] = s.count("LAB_REFERENCE_LENGTH=")
+        y["reference_used"] = "LAB_REFERENCE_USED" in s
+    if k == "s":
+        y["gate"] = next(iter(re.findall(r"LAB_GATE_READY=(\S+)", s)), None)
+        y["cutoffs"] = s.count("LAB_REF_PAUSE")
+        if not greedy:
+            y["reference_ready"] = "LAB_REFERENCE_READY=" in s
+            y["sample_bypass"] = s.count("LAB_SAMPLE_BYPASS") == 1
+    if k == "n":
+        y["edit_mode"] = next(iter(re.findall(r"LAB_EDIT=(active|skip)", s)), "off")
+    if k in HEADS:
+        y["draft_head"] = HEADS[k]
+        y["draft_active"] = ("LAB_DRAFT_HEAD=" + HEADS[k]) in s
+    if k in "aqS" and "LAB_PREFILL_SIZE=" in s:
+        y["steps"] = list(map(int, re.findall(r"LAB_PREFILL_SIZE=(\d+)", s)))
+    if k == "V":
+        markers = re.findall(r"^LAB_QSA_GROUP=(.*)$", s, flags=re.MULTILINE)
+        if len(markers) > 1:
+            raise ValueError("Repeated sparse marker")
+        y["grouped"] = json.loads(markers[0]) if markers else None
+    if k == "P":
+        y["expert_kernel"] = next(iter(re.findall(r"LAB_EXPERT_KERNEL=(\S+)", s)), None)
+    if k == "g":
+        y["graph_active"] = "LAB_MOE_COMPILED" in s
     if k == "m":
         y["tile_active"] = "Q4_LAB_TILE_ACTIVE=metal" in s
     return y
@@ -152,21 +245,131 @@ def record(suite, row):
 
 
 def worker(k):
-    if k in "efi":
+    if k in RC_VARIANTS:
         sys.path.insert(0, str(P.cwd().parent / "rc"))
     import omlx
     from omlx.cli import main
 
-    if omlx.__version__ != ("0.8.6rc2" if k in "efi" else "0.8.5"):
+    if omlx.__version__ != ("0.8.6rc2" if k in RC_VARIANTS else "0.8.5"):
         raise ValueError("Unexpected oMLX version")
     if k in "iu":
         import schedule_qwen4
 
         schedule_qwen4.install(os.environ["Q4_POLICY"])
+    if k in "ryns":
+        import reference_draft
+
+        reference_draft.install(adapt=k == "n", gate=k == "s")
+    if k in HEADS:
+        import draft_head
+
+        draft_head.install(HEADS[k])
     if k == "m":
         import qsa_tile
 
         qsa_tile.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "g":
+        import moe_graph
+
+        moe_graph.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "9":
+        import gate_path
+
+        gate_path.install()
+    if k in ("K", "7", "8"):
+        import bulk_probe
+
+        bulk_probe.install(stream={"K": None, "7": "all", "8": "gates"}[k])
+    if k == "Y":
+        import cold_map
+
+        cold_map.install()
+    if k in ("W", "Z", "O", "2", "4"):
+        import hc_path
+
+        hc_path.install(mixer=k in ("Z", "O", "2", "4"))
+    if k in ("3", "4"):
+        import overlap_path
+
+        overlap_path.install()
+    if k in ("X", "O", "2", "4"):
+        import bucket_head
+
+        bucket_head.install()
+    if k == "V":
+        import sparse_path
+
+        sparse_path.install()
+    if k in ("T", "R", "B", "J", "H", "E", "F", "A", "C", "I", "N", "Q"):
+        import branch_probe
+
+        branch_probe.install(
+            k == "R",
+            deep=k if k in ("E", "F") else None,
+            dispatch=k == "A",
+            bands=k == "Q",
+            budget=k == "B",
+            joint=k if k in ("H", "J", "C", "I", "N") else None,
+        )
+    if k in ("M", "0", "1", "5", "6"):
+        import branch_probe
+        import bucket_head
+        import hc_path
+
+        mixer_scope = hc_path.install(mixer=True)
+        draft_scope = bucket_head.install()
+        branch_probe.install(
+            False,
+            joint=k if k == "1" else None,
+            expert=(mixer_scope, draft_scope) if k in ("0", "1") else None,
+            width=(mixer_scope, draft_scope, k == "6") if k in ("5", "6") else None,
+        )
+    if k == "G":
+        import branch_probe
+        import bucket_head
+
+        branch_probe.install(False)
+        bucket_head.install(proof=True)
+    if k == "S":
+        import sparse_probe
+
+        sparse_probe.install()
+    if os.environ.get("Q4_COLD") in ("cold", "coldproof", "boundary"):
+        import prefill_schedule
+
+        prefill_schedule.install(
+            k == "q",
+            os.environ["Q4_COLD"] != "cold",
+            os.environ["Q4_COLD"] == "boundary",
+        )
+    if os.environ.get("Q4_CYCLES") in ("1", "routes"):
+        import cycle_trace
+
+        cycle_trace.install(routes=os.environ["Q4_CYCLES"] == "routes")
+    if k == "o":
+        import prefill_probe
+
+        prefill_probe.install()
+    if k == "P":
+        import expert_path
+
+        expert_path.install(proof=os.environ.get("Q4_TILE_PROOF") == "1")
+    if k == "U":
+        import head_cost
+
+        head_cost.install()
+    if k == "L":
+        import latency_probe
+
+        latency_probe.install()
+    if k == "D":
+        import gdn_probe
+
+        gdn_probe.install()
+    if k == "p":
+        import moe_probe
+
+        moe_probe.install()
     if k == "x":
         import timing
 
@@ -174,7 +377,9 @@ def worker(k):
     main()
 
 
-def launch(k, children, proof=False):
+def launch(
+    k, children, proof=False, cold="", cycles="0", sample_probe=False, route=None
+):
     root = ROOT / k
     root.mkdir()
     (root / "models").mkdir()
@@ -190,6 +395,25 @@ def launch(k, children, proof=False):
         "i": 3,
         "m": 3,
         "x": 3,
+        "p": 3,
+        "P": 3,
+        "V": 3,
+        "W": 3,
+        "Z": 3,
+        "O": 3,
+        "X": 3,
+        **dict.fromkeys("234", 3),
+        **dict.fromkeys(DIAGNOSTICS.values(), 3),
+        "o": 3,
+        "q": 3,
+        "g": 3,
+        **dict.fromkeys(HEADS, 3),
+        "r": 3,
+        "s": 3,
+        "y": 3,
+        "n": 3,
+        "l": 3,
+        "t": 3,
     }[k]
     cfg = dict(
         max_context_window=131072,
@@ -227,6 +451,8 @@ def launch(k, children, proof=False):
             if k in os.environ
         },
         "Q4_POLICY": POLICY,
+        "Q4_COLD": cold,
+        "Q4_CYCLES": cycles,
         "Q4_TILE_PROOF": "1" if proof else "0",
         "HOME": str(root),
         "TMPDIR": str(root),
@@ -251,7 +477,18 @@ def launch(k, children, proof=False):
         port,
         "--model-dir",
         root / "models",
-        "--no-cache",
+        *(
+            [
+                "--paged-ssd-cache-dir",
+                str(root / "blocks"),
+                "--paged-ssd-cache-max-size",
+                "12GB",
+                "--hot-cache-max-size",
+                "8GB" if k == "t" else "0",
+            ]
+            if k in "lt"
+            else ["--no-cache"]
+        ),
         "--headless",
     ]
     with (root / "run.log").open("wb") as log:
@@ -272,22 +509,313 @@ def launch(k, children, proof=False):
     else:
         raise RuntimeError("No local worker health signal")
     for g in (False, True):
+        if route and g:
+            import overlap_cases
+
+            record(
+                route,
+                overlap_cases.checked(one, k, overlap_cases.WARM, 90, 0, greedy=True),
+            )
+            continue
+        if sample_probe and g:
+            (root / "reference-mode").write_text("seed-sample")
         ask(k, "写一篇关于高层建筑材料追踪的文章，要求不少于1200字。", 90, True, g)
+    if sample_probe:
+        (root / "reference-mode").write_text("read-sample")
 
 
-def run(suite, ks):
+def score_probe(row, answer):
+    if answer:
+        content = row["msg"].get("content") or ""
+        row["ok"] = (
+            content.strip().splitlines() == answer
+            if row["name"] == "racks"
+            else all(line in content for line in answer)
+        )
+
+
+def run(suite, ks, reuse_round=0):
+    if suite in ("routepair", "routecheck", "routecold"):
+        import overlap_cases
+
+        if suite != "routepair":
+            overlap_cases.controls(one, record, suite)
+        else:
+            overlap_cases.run(one, record)
+        return
+    if suite in ("bucketlive", "bucketcheck"):
+        import bucket_cases
+
+        bucket_cases.run(one, record, control=suite == "bucketcheck")
+        return
+    if suite == "gatepair":
+        import gate_path
+
+        gate_path.run(ks, one, record)
+        return
+    if suite in ("bulk", "streamcost", "gatecost"):
+        import bulk_probe
+
+        bulk_probe.run(ks, one, record)
+        return
+    if suite == "coldmap":
+        import cold_map
+
+        marker = P(ks, "map-mode")
+        path = P(ks, "map-results")
+        try:
+            for task, expected, rep, mode in cold_map.plan():
+                path.write_text("")
+                marker.write_text(mode)
+                row = one(ks, task, 256, rep)
+                text = row["msg"].get("content") or ""
+                row["ok"] = text.strip().splitlines() == expected
+                row["chunks"] = [json.loads(s) for s in path.read_text().splitlines()]
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite in ("hcpair", "mixpair", "mixseeds"):
+        if suite != "hcpair":
+            import mixer_cases as cases
+        else:
+            import hc_cases as cases
+
+        path = P(ks[1], "hc-results")
+        marker = P(ks[1], "hc-on")
+        marker.touch()
+        try:
+            plan = cases.seeded_plan if suite == "mixseeds" else cases.plan
+            for task, limit, expected, rep, greedy, k in plan():
+                path.unlink(missing_ok=True)
+                row = one(k, task, limit, rep, greedy=greedy)
+                row["ok"] = cases.score(
+                    task[0], row["msg"].get("content") or "", expected
+                )
+                if k == ks[1]:
+                    row["hc"] = json.loads(path.read_text())
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite in (
+        "rankbase",
+        "ranktrace",
+        "rank",
+        "moebudget",
+        "joint",
+        "hcrows",
+        "depthcost",
+        "depthflip",
+        "dispatch",
+        "downrows",
+        "mixer",
+        "launch",
+        "bands",
+        "bucketproof",
+        "combinedtrace",
+        "readcost",
+        "overlap",
+        "widthcost",
+        "widthflip",
+    ):
+        from branch_cases import jobs as rank_jobs, score, secondary_check
+
+        controls = ("bucket", "hc") if ks in ("M", "0", "1", "5", "6") else ()
+        marker = P(ks, "rank-on")
+        path = P(ks, "rank-results")
+        try:
+            for task, limit, expected in rank_jobs():
+                if ks != "a":
+                    path.unlink(missing_ok=True)
+                    if ks == "G":
+                        P(ks, "bucket-results").unlink(missing_ok=True)
+                    for tag in controls:
+                        P(ks, tag + "-results").unlink(missing_ok=True)
+                        P(ks, tag + "-on").touch()
+                    marker.touch()
+                row = one(ks, task, limit, 0)
+                row["ok"] = score(task[0], row["msg"].get("content") or "", expected)
+                if ks != "a":
+                    row["branch"] = json.loads(path.read_text())
+                    for tag in controls:
+                        row[tag] = json.loads(P(ks, tag + "-results").read_text())
+                    if ks == "G":
+                        row["branch"]["bucket"] = json.loads(
+                            P(ks, "bucket-results").read_text()
+                        )
+                    if ks == "R":
+                        row["branch"]["secondary"] = secondary_check(
+                            task[0], row["msg"].get("content") or "", expected
+                        )
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+            for tag in controls:
+                P(ks, tag + "-on").unlink(missing_ok=True)
+        return
+    if suite == "sparsepair":
+        for rep in range(2):
+            for j, (task, limit, expected) in enumerate(sparse_jobs()):
+                for k in ks if (rep + j) % 2 == 0 else ks[::-1]:
+                    row = one(k, task, limit, rep)
+                    text = row["msg"].get("content") or ""
+                    row["ok"] = (
+                        all(line in text for line in expected)
+                        if task[0] == "context390"
+                        else text.strip().splitlines() == expected
+                    )
+                    record(suite, row)
+        return
+    if suite in ("sparsebase", "sparse", "sparseedge"):
+        from sparse_probe import LENGTHS
+
+        marker = P(ks, "sparse-on")
+        path = P(ks, "sparse-log")
+        try:
+            for n in (390,) if suite == "sparseedge" else LENGTHS:
+                if suite == "sparseedge":
+                    task = longjob(n)
+                    data = document(n)
+                    expected = [data[i - 1] for i in (17, 195, 381)]
+                else:
+                    task, expected = cold_document(n)
+                if ks == "S":
+                    marker.write_text(suite)
+                    path.write_text("")
+                row = one(ks, task, 192, 0)
+                text = row["msg"].get("content") or ""
+                row["ok"] = (
+                    all(line in text for line in expected)
+                    if suite == "sparseedge"
+                    else text.strip().splitlines() == expected
+                )
+                if ks == "S":
+                    row["trace"] = [
+                        json.loads(line) for line in path.read_text().splitlines()
+                    ]
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite in ("prefill", "cold", "coldproof"):
+        observe = suite != "cold"
+        lengths = (1200,) if suite == "coldproof" else (390, 1200, 2400)
+        for j, n in enumerate(lengths):
+            task, expected = cold_document(n)
+            for rep in range(1 if observe else 2):
+                for k in ks if (rep + j) % 2 == 0 else ks[::-1]:
+                    if observe:
+                        P(k, "prefill-log").write_text("")
+                        P(k, "prefill-on").touch()
+                    row = one(k, task, 192, rep)
+                    row["ok"] = (
+                        row["msg"].get("content") or ""
+                    ).strip().splitlines() == expected
+                    if observe:
+                        P(k, "prefill-on").unlink()
+                        row["chunks"] = [
+                            json.loads(line)
+                            for line in P(k, "prefill-log").read_text().splitlines()
+                        ]
+                        boundary_path = P(k, "boundary-log")
+                        if boundary_path.exists():
+                            row["boundary"] = [
+                                json.loads(line)
+                                for line in boundary_path.read_text().splitlines()
+                            ]
+                        if not row["chunks"]:
+                            raise RuntimeError("No prefill recorded")
+                    record(suite, row)
+        return
+    if suite in ("latency", "ceiling"):
+        from latency_probe import order
+        from head_cost import plan
+
+        marker = P(ks, "probe-" + suite)
+        path = P(ks, suite + "-results")
+        tasks = list(reuse_jobs(jobs))
+        if suite == "latency":
+            attempts = (
+                (job, mode, rep)
+                for rep in range(2)
+                for j, job in enumerate(tasks)
+                for mode in order(j, rep)
+            )
+        else:
+            attempts = ((job, mode, rep) for job in tasks for mode, rep in plan())
+        try:
+            for (task, limit, answer), mode, rep in attempts:
+                marker.write_text(mode)
+                path.unlink(missing_ok=True)
+                row = one(ks, task, limit, rep)
+                trace = json.loads(path.read_text())
+                if trace["mode"] != mode:
+                    raise RuntimeError("Diagnostic mode mismatch")
+                row.update(trace)
+                score_probe(row, answer)
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite in ("reuse", "gdn"):
+        tag = "moe" if suite == "reuse" else "gdn"
+        marker = P(ks, "probe-" + tag)
+        path = P(ks, tag + "-results")
+        marker.write_text(f"reuse-{reuse_round}" if suite == "reuse" else "gdn")
+        try:
+            for task, limit, answer in reuse_jobs(jobs):
+                path.write_text("")
+                row = one(ks, task, limit, reuse_round)
+                row["records"] = [
+                    json.loads(line) for line in path.read_text().splitlines()
+                ]
+                score_probe(row, answer)
+                record(suite, row)
+        finally:
+            marker.unlink(missing_ok=True)
+        return
+    if suite == "moe":
+        marker = P("p/probe-moe")
+        marker.touch()
+        try:
+            for task in jobs[:2]:
+                path = P("p/moe-results")
+                path.write_text("")
+                one("p", task, 192, 0)
+                records = [json.loads(line) for line in path.read_text().splitlines()]
+                if len(records) < 2:
+                    raise ValueError("Insufficient four-row MoE captures")
+                print(
+                    json.dumps(dict(suite=suite, case=task[0], records=records)),
+                    flush=True,
+                )
+        finally:
+            marker.unlink(missing_ok=True)
+        return
     if suite == "proof":
         from tile_proof import check_records
 
-        path = P("m/proof.jsonl")
+        from moe_graph import check_graph
+
+        path = P(ks, "proof.jsonl")
         for task in (jobs[0], longjob(71), longjob(390)):
             path.write_text("")
-            row = one("m", task, 160, 0)
+            row = one(ks, task, 160, 0)
             probes = [json.loads(line) for line in path.read_text().splitlines()]
-            check_records(task[0], probes)
+            if ks == "P":
+                import expert_path
+
+                expert_path.check(probes)
+            elif ks == "g":
+                check_graph(probes)
+            else:
+                check_records(task[0], probes)
             print(
                 json.dumps(
-                    dict(suite=suite, name=task[0], prompt=row["p"], probes=probes)
+                    dict(
+                        suite=suite, k=ks, name=task[0], prompt=row["p"], probes=probes
+                    )
                 ),
                 flush=True,
             )
@@ -317,6 +845,10 @@ def run(suite, ks):
     orders = ["aeiu", "eiau", "iuae", "ieua", "euai", "auie"]
 
     def order(base):
+        if set(ks).intersection(HEADS) or "g" in ks or ks in ("as", "aP", "aV"):
+            mapping = dict(zip("aeiu", ks))
+            fixed = "".join(mapping[c] for c in base if c in mapping)
+            return fixed + "".join(c for c in ks if c not in fixed)
         if "m" in ks and "u" not in ks:
             base = base.replace("u", "m")
         return "".join(k for k in base if k in ks) + "".join(
@@ -345,6 +877,75 @@ def run(suite, ks):
         for rep, seq in enumerate(orders):
             for k in order(seq):
                 record(suite, one(k, OPEN[6], 256, rep))
+    elif suite == "followup":
+        for n in (390, 1200):
+            for index in range(4):
+                task, answers = followup(n, index)
+                order_offset = (index + (n == 1200)) % len(ks)
+                for k in ks[order_offset:] + ks[:order_offset]:
+                    row = one(k, task, 192, 0)
+                    row["ok"] = (
+                        row["msg"].get("content") or ""
+                    ).strip().splitlines() == answers
+                    record(suite, row)
+    elif suite == "paircheck":
+        for rep in range(2):
+            for j, (task, expected) in enumerate(pair_jobs()):
+                for k in ks if (rep + j) % 2 == 0 else ks[::-1]:
+                    row = one(k, task, 1792, rep)
+                    row["ok"] = score_mixed(row["msg"].get("content") or "", expected)
+                    record(suite, row)
+    elif suite in ("mixed", "mixedtrace"):
+        for rep in range(2 if suite == "mixed" else 1):
+            for j, (task, expected) in enumerate(mixed_jobs()):
+                group, idx = task[0].split("-")
+                pos = j % len(ks)
+                order = ks[pos:] + ks[:pos]
+                for k in order if rep == 0 else order[::-1]:
+                    if k in "rs":
+                        P(k, "reference-mode").write_text(
+                            ("seed-" if idx == "0" else "read-") + group
+                        )
+                    row = one(k, task, 1792, rep)
+                    row["ok"] = score_mixed(row["msg"].get("content") or "", expected)
+                    record(suite, row)
+    elif suite == "refcheck":
+        for j, (task, expected) in enumerate(coding_series()):
+            group, idx = task[0].split("-")
+            seq = ks[j % len(ks) :] + ks[: j % len(ks)]
+            for k in seq:
+                if k in "ryn":
+                    P(k, "reference-mode").write_text(
+                        ("seed-" if idx == "0" else "read-") + group
+                    )
+                row = one(k, task, 1792, 0)
+                source = row["msg"].get("content") or ""
+                row["changed_input_present"] = expected[0] in source
+                row["ok"] = code_contract(source, expected)
+                record(suite, row)
+    elif suite == "series":
+        for j, task in enumerate(series()):
+            key, idx = task[0].split("-")
+            for k in ks if j % 2 == 0 else ks[::-1]:
+                if k in "ryn":
+                    P(k, "reference-mode").write_text(
+                        ("seed-" if idx == "0" else "read-") + key
+                    )
+                row = one(k, task, 1280, 0)
+                row["changed_input_present"] = ("cedar", "birch", "maple", "olive")[
+                    int(idx)
+                ] in (row["msg"].get("content") or "").lower()
+                record(suite, row)
+    elif suite == "longdecode":
+        for n, layout in [(1200, ks), (2400, ks[::-1])]:
+            for rep, seq in enumerate((layout, layout[::-1])):
+                for k in seq:
+                    y = one(k, longjob(n), 768, rep)
+                    doc = document(n)
+                    y["ok"] = all(
+                        doc[i - 1] in y["msg"]["content"] for i in (17, n // 2, n - 9)
+                    )
+                    record(suite, y)
     elif suite == "context":
         for rep, seq in enumerate(["aeiu", "iuea", "euai"]):
             for k in order(seq):
@@ -375,15 +976,82 @@ def run(suite, ks):
                         record(suite, one(k, q, 256, rep))
 
 
+def read_prompts(lines):
+    prompts = []
+    for line in lines:
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"prompt", "thinking", "max_tokens"}
+            or not isinstance(row["prompt"], str)
+            or not row["prompt"].strip()
+            or type(row["thinking"]) is not bool
+            or type(row["max_tokens"]) is not int
+            or not 1 <= row["max_tokens"] <= 16384
+        ):
+            raise ValueError(
+                "Expected prompt, explicit boolean thinking, and max_tokens from 1 to 16384"
+            )
+        prompts.append(row)
+    if not 2 <= len(prompts) <= 64:
+        raise ValueError("Use one related batch of 2 to 64 prompts")
+    return prompts
+
+
+def local_batch(k, prompts):
+    """Local, single-owner, explicit greedy jobs. Output includes model text."""
+    for i, item in enumerate(prompts):
+        if k in "ryn":
+            P(k, "reference-mode").write_text("read-local" if i else "seed-local")
+        y = one(
+            k, (f"local-{i}", item["prompt"], item["thinking"]), item["max_tokens"], 0
+        )
+        print(
+            json.dumps(
+                dict(
+                    index=i,
+                    message=y["msg"],
+                    finish=y["finish"],
+                    tokens=y["g"],
+                    seconds=y["wall"],
+                    decode_tps=y["t"],
+                    reference_windows=y.get("ref_windows", 0),
+                ),
+                ensure_ascii=False,
+                allow_nan=False,
+            ),
+            flush=True,
+        )
+
+
 def benchmark():
     global ROOT, MODEL_DIR, RUNTIME, POLICY
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
         "--suite",
         choices=[
             "complete",
             "audit",
             "proof",
+            "moe",
+            "reuse",
+            *DIAGNOSTICS,
+            "hcpair",
+            "mixpair",
+            "mixseeds",
+            "bucketlive",
+            "bucketcheck",
+            "routepair",
+            "routecheck",
+            "routecold",
+            "rankbase",
+            "sparsebase",
+            "sparsepair",
+            "prefill",
+            "cold",
+            "coldproof",
             "recheck",
             "smoke",
             "held",
@@ -391,6 +1059,14 @@ def benchmark():
             "daily",
             "sample",
             "context",
+            "longdecode",
+            "series",
+            "refcheck",
+            "mixed",
+            "mixedtrace",
+            "paircheck",
+            "local",
+            "followup",
             "profile",
             "screen",
         ],
@@ -398,7 +1074,7 @@ def benchmark():
     )
     parser.add_argument(
         "--variants",
-        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile",
+        help="a: installed, u: installed + scheduler, e: RC2, i: RC2 + scheduler, b/c: depth 2/1, d: native adaptive, f: RC2 depth 2, m: installed + dense-prefix Metal tile, h/j/k: compact/wide/full draft on installed, v/w/z: same on RC2, r/y: reference series on installed/RC2, n: edit-aware RC2 reference, s: installed with gated references, l/t: disk/hot cache, g: compiled MoE, p: replay MoE, P: paired Q6 Metal gate, D: recurrent rollback replay, L: cycle timing, U: draft cost diagnostic, S: sparse verifier diagnostic, V: grouped masked attention, T: trajectory hash, R: branch diagnostic, B: expert cost, J: joint verifier and draft costs, H: multi-row hyper-connections, W: paired HC up projection, Y: stock prefill attribution, K: isolated prefill layer replay, 7: streamed prefill layers, 8: full-length recurrent controls, 9: proved GDN tiles and retrieval pairs, E: conditional depth replay, F: reversed depth replay, A: graph submission and loaded projection bytes, C: shared Q6 down weights, I: cooperative Q8 mixer, X: dynamic draft vocabulary, O: dynamic drafts plus mixer, G: Q8 draft score proof, Q: proposal coverage by prior scores, N: device launch controls, M: combined reference trajectory, 0: routed Q6 read controls, 1: shared expert overlap, 2/3/4: dynamic mixer control, shared top-k, both with active warmup, 5/6: combined width pricing in paired orders, Z: paired down and up in live greedy verification, o: prefill trace, q: wide prefill",
     )
     parser.add_argument(
         "--wheel", type=P, help="Use a local verified RC2 wheel instead of fetching it."
@@ -423,7 +1099,41 @@ def benchmark():
         help="Fetch the digest-pinned RC2 wheel for RC variants",
     )
     parser.add_argument("--policy", choices=tuple(POLICIES), default="balanced")
+    parser.add_argument(
+        "--boundary",
+        action="store_true",
+        help="On coldproof, also hash GDN, MoE and QSA sublayers around the first step boundary",
+    )
+    parser.add_argument(
+        "--cycle-trace",
+        action="store_true",
+        help="Record per-cycle singleton dispatch metrics for synthetic series",
+    )
+    parser.add_argument(
+        "--route-trace",
+        action="store_true",
+        help="Count routed expert reuse in a separate reference diagnostic",
+    )
+    parser.add_argument(
+        "--reuse-round",
+        type=int,
+        choices=(0, 1, 2, 3),
+        default=0,
+        help="Expert replay order 0/1, stage attribution 2 or binding attribution 3",
+    )
     args = parser.parse_args()
+    if args.reuse_round and args.suite != "reuse":
+        parser.error("Use --reuse-round only with --suite reuse")
+    if args.route_trace and not (
+        args.cycle_trace and args.suite == "series" and args.variants == "r"
+    ):
+        parser.error("Use --route-trace with --suite series --variants r --cycle-trace")
+    if args.suite == "mixedtrace" and not args.cycle_trace:
+        parser.error("Use --cycle-trace for mixedtrace")
+    if args.cycle_trace and args.suite not in ("series", "refcheck", "mixedtrace"):
+        parser.error("Cycle tracing is restricted to synthetic series")
+    if args.boundary and args.suite != "coldproof":
+        parser.error("Use --boundary only with --suite coldproof")
     if not args.allow_model_code:
         parser.error(
             "Review the checkpoint, then pass --allow-model-code to use its tokenizer"
@@ -437,6 +1147,23 @@ def benchmark():
         args.wheel = args.wheel.expanduser().resolve()
     ks = args.variants or {
         "profile": "x",
+        "moe": "p",
+        "reuse": "p",
+        **DIAGNOSTICS,
+        "hcpair": "aW",
+        "mixpair": "aZ",
+        "mixseeds": "aZ",
+        "bucketlive": "aZXO",
+        "routepair": "a234",
+        "routecheck": "a24",
+        "routecold": "a24",
+        "bucketcheck": "aO",
+        "rankbase": "a",
+        "sparsebase": "a",
+        "sparsepair": "aV",
+        "prefill": "o",
+        "cold": "aq",
+        "coldproof": "aq",
         "proof": "m",
         "screen": "abcd",
         "smoke": "au",
@@ -446,13 +1173,79 @@ def benchmark():
         not ks
         or len(set(ks)) != len(ks)
         or len(ks) > 4
-        or set(ks) - set("abcdefiumx")
+        or set(ks) - VARIANTS
+        or (set(ks) & set("lt") and args.suite != "followup")
+        or (args.suite == "routepair" and ks != "a234")
+        or (args.suite in ("routecheck", "routecold") and ks != "a24")
+        or (
+            args.suite not in ("routepair", "routecheck", "routecold")
+            and set(ks) & set("234")
+        )
+        or (args.suite == "bucketlive" and ks != "aZXO")
+        or (args.suite == "bucketcheck" and ks != "aO")
+        or (args.suite not in ("bucketlive", "bucketcheck") and set(ks) & set("XO"))
+        or ("Z" in ks) != (args.suite in ("mixpair", "mixseeds", "bucketlive"))
+        or (args.suite in ("mixpair", "mixseeds") and ks != "aZ")
+        or ("W" in ks) != (args.suite == "hcpair")
+        or (args.suite == "hcpair" and ks != "aW")
+        or (args.suite == "sparsepair" and ks != "aV")
+        or (
+            "V" in ks
+            and (
+                ks != "aV"
+                or args.suite not in ("sparsepair", "daily", "quality", "complete")
+            )
+        )
+        or (args.suite in ("sparsebase", "rankbase") and ks != "a")
+        or (args.suite == "paircheck" and ks != "aP")
+        or (args.suite in ("mixed", "mixedtrace") and ks != "ars")
+        or (
+            "s" in ks
+            and args.suite not in ("mixed", "mixedtrace")
+            and (args.suite != "daily" or ks != "as")
+        )
+        or (
+            set(ks) & set("ryn")
+            and args.suite not in ("series", "refcheck", "local", "mixed", "mixedtrace")
+        )
+        or ("q" in ks and args.suite not in ("cold", "coldproof"))
+        or (args.suite in ("cold", "coldproof") and ks != "aq")
+        or ("o" in ks) != (args.suite == "prefill")
+        or (args.suite == "prefill" and ks != "o")
+        or ("p" in ks) != (args.suite in ("moe", "reuse"))
+        or (args.suite in ("moe", "reuse") and ks != "p")
+        or (args.suite in DIAGNOSTICS and ks != DIAGNOSTICS[args.suite])
+        or (
+            args.suite not in DIAGNOSTICS and set(ks).intersection(DIAGNOSTICS.values())
+        )
         or ("x" in ks) != (args.suite == "profile")
         or ("x" in ks and ks != "x")
-        or (args.suite == "proof" and ks != "m")
+        or (args.suite == "proof" and ks not in ("m", "g", "P"))
+        or (
+            "P" in ks
+            and args.suite != "proof"
+            and (
+                ks != "aP"
+                or args.suite
+                not in (
+                    "held",
+                    "audit",
+                    "quality",
+                    "complete",
+                    "context",
+                    "daily",
+                    "paircheck",
+                    "smoke",
+                )
+            )
+        )
     ):
         parser.error("Invalid variant list")
-    if set(ks) & set("efi") and not (args.wheel or args.download_rc):
+    if args.suite == "local":
+        if ks not in ("a", "e", "r", "y", "n"):
+            parser.error("Local batches need one explicit variant a, e, r, y or n")
+        args.prompts = read_prompts(sys.stdin)
+    if set(ks) & RC_VARIANTS and not (args.wheel or args.download_rc):
         parser.error("RC2 requires --wheel PATH or --download-rc")
     idx = MODEL_DIR / "model.safetensors.index.json"
     if not idx.is_file():
@@ -471,7 +1264,7 @@ def benchmark():
 
 
 def execute(ks, args):
-    if set(ks) & set("efi"):
+    if set(ks) & RC_VARIANTS:
         whl = args.wheel or ROOT / "rc.whl"
         if not args.wheel:
             subprocess.run(
@@ -493,14 +1286,35 @@ def execute(ks, args):
         with zipfile.ZipFile(whl) as z:
             z.extractall(ROOT / "rc")
     children = []
+    cold = args.suite if args.suite in ("cold", "coldproof") else ""
+    if args.suite in ("sparsebase", "sparse", "sparseedge"):
+        cold = "cold"
+    if args.boundary:
+        cold = "boundary"
     try:
         for k in ks:
-            launch(k, children, proof=args.suite == "proof")
-        if args.suite == "audit":
+            launch(
+                k,
+                children,
+                proof=args.suite == "proof",
+                cold=cold,
+                cycles="routes"
+                if args.route_trace
+                else "1"
+                if args.cycle_trace
+                else "0",
+                sample_probe=k == "s" and args.suite == "daily",
+                route=args.suite
+                if args.suite in ("routepair", "routecheck", "routecold")
+                else None,
+            )
+        if args.suite == "local":
+            local_batch(ks, args.prompts)
+        elif args.suite == "audit":
             for suite in ("held", "quality", "complete", "context"):
                 run(suite, ks)
         else:
-            run(args.suite, ks)
+            run(args.suite, ks, args.reuse_round)
     finally:
         for child in children:
             if child.poll() is None:
@@ -514,9 +1328,7 @@ def execute(ks, args):
 
 
 if __name__ == "__main__":
-    if os.environ.get("Q4_TEMP_WORKER") in tuple("abcdefiumx") and sys.argv[1:2] == [
-        "serve"
-    ]:
+    if os.environ.get("Q4_TEMP_WORKER") in VARIANTS and sys.argv[1:2] == ["serve"]:
         worker(os.environ["Q4_TEMP_WORKER"])
     else:
 

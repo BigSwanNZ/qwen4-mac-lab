@@ -42,7 +42,7 @@ def same_tree(mx, x, y, checks):
     return x == y
 
 
-def install_probe(active, bg, mx):
+def install_probe(active, bg, mx, extra=None):
     forward = bg._call_backbone_captured
 
     def snapshot(items):
@@ -87,6 +87,19 @@ def install_probe(active, bg, mx):
                 hits=len(hits),
                 max_key=max(hits, default=None),
             )
+            if extra is not None:
+                record.update(
+                    extra(
+                        bg,
+                        mx,
+                        model,
+                        cache,
+                        baseline,
+                        candidate,
+                        (first, second),
+                        record["cycle"],
+                    )
+                )
             with open("proof.jsonl", "a") as out:
                 print(json.dumps(record), file=out)
         return forward(model, inputs, cache, *args, **kwargs)

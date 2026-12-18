@@ -193,3 +193,308 @@ COMPLETE = [
         True,
     ),
 ]
+
+
+def series():
+    """Different jobs in each series, first request pays to seed the reference."""
+    for family in ("records", "config", "code"):
+        for i, label in enumerate(("cedar", "birch", "maple", "olive")):
+            if family == "records":
+                rows = [
+                    f"{label}-{n + 1} {n * 5 + i + 13} {n * 3 + i + 4}"
+                    for n in range(10)
+                ]
+                prompt = (
+                    "把下面的仓库盘点数据按顺序转换成缩进两格的 JSON 数组。每行对应一个对象，"
+                    "按顺序给出字段 stock_code、expected_quantity、counted_quantity、"
+                    "quantity_variance（实盘减预期）、requires_review（有差异为 true）。"
+                    "原表三列分别为编码、预期、实盘。只输出 JSON。\n" + "\n".join(rows)
+                )
+            elif family == "config":
+                prompt = (
+                    "Generate a Kubernetes Deployment and Service YAML for an internal "
+                    f"web application named {label}, image registry.local/{label}:1.{i}, "
+                    f"replicas {i + 2}, container port {8100 + i}, service port 80. "
+                    "Include HTTP /health readiness and liveness probes, resource limits of "
+                    "512Mi and one CPU and requests of 128Mi and 100m. Use the app label. "
+                    "Use two spaces of indentation. Only YAML, no Markdown or commentary."
+                )
+            else:
+                prompt = (
+                    f"Write a complete Python class {label.title()}Queue for a bounded FIFO "
+                    f"of strings. Use collections.deque, a default capacity of {32 + i}, "
+                    "push, pop, peek, __len__, exceptions on overflow and underflow, type "
+                    "annotations and five unittest test methods. Only code without fences."
+                )
+            yield (f"{family}-{i}", prompt, False)
+
+
+def followup(n, i):
+    """Same document, different question. The three requested records change."""
+    rows = document(n)
+    targets = (17 + i * 23, n // 2 - i * 7, n - 9 - i * 13)
+    message = (
+        f"以下为 {n} 行仓位验收记录。\n"
+        + "\n".join(rows)
+        + "\n逐字输出仓位 "
+        + "、".join(f"{j:04d}" for j in targets)
+        + " 的三行记录，顺序不变，不要说明、标题或代码围栏。"
+    )
+    return (f"doc{n}-{i}", message, False), [rows[j - 1] for j in targets]
+
+
+def coding_series():
+    """Frozen after the FIFO discovery run. No seed appears in later prompts."""
+    for family in ("stack", "window"):
+        for i, word in enumerate(("Granite", "Quartz", "Onyx", "Marble")):
+            if family == "stack":
+                name, value = word + "Stack", 45 + 3 * i
+                spec = (
+                    f"a stack of integers, with capacity defaulting to {value}. "
+                    "Use a Python list. Provide push, pop, top, clear, and __len__. "
+                    "Raise OverflowError on overflow, IndexError on underflow. "
+                )
+                methods = ("push", "pop", "top", "clear", "__len__")
+            else:
+                name, value = word + "Window", 13 + 2 * i
+                spec = (
+                    f"a moving window of floats of default width {value}. "
+                    "Use a deque with automatic eviction. Provide add, mean, minimum, maximum, "
+                    "and __len__. Raise ValueError when querying an empty window. "
+                )
+                methods = ("add", "mean", "minimum", "maximum", "__len__")
+            prompt = (
+                f"Implement a Python class called {name} for "
+                + spec
+                + "Include type hints, docstrings, and four unittest cases covering normal "
+                "behavior and exceptions. Output the complete runnable source only, "
+                "no markdown or explanatory text."
+            )
+            yield (f"{family}-{i}", prompt, False), (name, value, methods)
+
+
+def code_contract(source, expected):
+    """Check syntax and shape without executing generated code."""
+    import ast
+
+    name, value, methods = expected
+    lines = source.strip().splitlines()
+    if lines and lines[0].startswith("```") and lines[-1].strip() == "```":
+        source = "\n".join(lines[1:-1])
+    try:
+        tree = ast.parse(source)
+        compile(tree, "<generated>", "exec")
+    except (SyntaxError, TypeError, ValueError, RecursionError):
+        return False
+    cls = next(
+        (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name), None
+    )
+    if not cls:
+        return False
+    functions = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
+    if not set(methods).issubset(functions) or "__init__" not in functions:
+        return False
+    init = functions["__init__"]
+    has_default = any(
+        isinstance(n, ast.Constant) and n.value == value
+        for n in init.args.defaults + init.args.kw_defaults
+    )
+    tests = sum(
+        isinstance(n, ast.FunctionDef) and n.name.startswith("test")
+        for n in ast.walk(tree)
+    )
+    return has_default and tests >= 4
+
+
+def cold_document(rows):
+    """Identical document prefix across lengths, new question after all records."""
+    data = document(rows)
+    chosen = (23, rows // 2 - 7, rows - 13)
+    content = (
+        "仓位验收清单\n"
+        + "\n".join(data)
+        + "\n仅按给定次序逐字列出仓位 "
+        + "、".join(f"{i:04d}" for i in chosen)
+        + " 对应的三条完整记录，每行一条，不加说明或代码围栏。"
+    )
+    return (f"cold{rows}", content, False), [data[i - 1] for i in chosen]
+
+
+def mixed_jobs():
+    """New code, numeric records and unrelated prompts for reference control."""
+    for i, label in enumerate(("Lime", "Flint", "Cobalt", "Pearl")):
+        name, size = label + "Ring", 26 + 4 * i
+        prompt = (
+            f"Implement a Python class named {name}, a circular buffer of integers "
+            f"with default capacity {size}. Use a fixed length list, overwrite "
+            "the oldest entry on overflow, and raise IndexError on empty reads. "
+            "Implement append, first, last, clear, __len__ and to_list in oldest-first order. "
+            "Include type hints and four unittest test methods in the same file. "
+            "Only return runnable Python source."
+        )
+        yield (
+            (f"ring-{i}", prompt, False),
+            (name, size, ("append", "first", "last", "clear", "__len__", "to_list")),
+        )
+    for i, label in enumerate(("Orchid", "Fern", "Willow", "Lotus")):
+        records = [
+            dict(
+                item_id=f"{label}-{j:02d}",
+                planned_units=24 + 3 * j + 2 * i,
+                actual_units=11 + 2 * j + i,
+                remaining_units=13 + j + i,
+            )
+            for j in range(1, 12)
+        ]
+        raw = "\n".join(
+            f"{r['item_id']} {r['planned_units']} {r['actual_units']}" for r in records
+        )
+        prompt = (
+            "将以下三列（编码、计划数量、实际数量）逐行转成缩进两格的 JSON 数组。"
+            "每个对象依次包含 item_id、planned_units、actual_units、remaining_units。"
+            "最后一个字段是计划数量减去实际数量。数量用整数。只输出 JSON，不要代码围栏。\n"
+            + raw
+        )
+        yield (f"counts-{i}", prompt, False), records
+    data = document(402)
+    locations = (93, 188, 379)
+    requests = [
+        (
+            "把下列名称按字母顺序排序，每行一个，保留大小写，不加编号。\nMango\nKiwi\nApricot\nCherry\nGrape\nBanana",
+            "Apricot\nBanana\nCherry\nGrape\nKiwi\nMango",
+        ),
+        (
+            "Only output the first twelve positive multiples of 6 separated by commas without spaces.",
+            ",".join(str(6 * i) for i in range(1, 13)),
+        ),
+        (
+            "以下是验收记录。\n"
+            + "\n".join(data)
+            + "\n依次逐字复制仓位 0093、0188、0379 的完整记录。只输出这三行，不加说明。",
+            "\n".join(data[j - 1] for j in locations),
+        ),
+        (
+            "把下面四组十六进制数转成十进制。只返回用空格分隔的四个整数，不加说明。\n2A 3C 10 FF",
+            "42 60 16 255",
+        ),
+    ]
+    for i, (prompt, expected) in enumerate(requests):
+        yield (f"varied-{i}", prompt, False), expected
+
+
+def score_mixed(text, expected):
+    import json
+
+    if isinstance(expected, tuple):
+        return code_contract(text, expected)
+    if isinstance(expected, list):
+        try:
+            value = json.loads(text)
+        except ValueError:
+            return False
+        return value == expected and all(
+            type(n) is int for r in value for k, n in r.items() if k != "item_id"
+        )
+    return text.strip() == expected
+
+
+def reuse_jobs(jobs):
+    """Four diagnostics including a new, naturally terminated numeric task."""
+    for task in jobs[:2]:
+        yield task, 192, None
+    data = [f"rack-{i:02d} {310 + 7 * i}" for i in range(1, 17)]
+    prompt = (
+        "表格每行是编号和计划数量。每行输出编号、一个空格和计划数量加 9 的结果，保持顺序，不要标题或解释。\n"
+        + "\n".join(data)
+    )
+    yield (
+        ("racks", prompt, False),
+        768,
+        [f"rack-{i:02d} {319 + 7 * i}" for i in range(1, 17)],
+    )
+    rows = document(390)
+    yield longjob(390), 192, [rows[i - 1] for i in (17, 195, 381)]
+
+
+def pair_jobs():
+    """Six fresh tasks for the chosen integrated four-row path."""
+    yield (
+        (
+            "names",
+            "仅输出下列单词按字母表顺序排序的结果。以逗号分隔，不要空格。\nzinc iris kiln coral reed birch oak",
+            False,
+        ),
+        "birch,coral,iris,kiln,oak,reed,zinc",
+    )
+    yield (
+        (
+            "gaps",
+            "Only return the successive differences of 5,12,18,29,36,47,49,53,61,78 as comma-separated integers without spaces.",
+            False,
+        ),
+        "7,6,11,7,11,2,4,8,17",
+    )
+    yield (
+        (
+            "weeks",
+            "列出 2024 年二月中的所有星期四日期。每行一个，格式 YYYY-MM-DD，不加标题或说明。",
+            False,
+        ),
+        "\n".join(f"2024-02-{d:02d}" for d in (1, 8, 15, 22, 29)),
+    )
+    values = [f"kit-{i:02d} {54 + i} {29 - i}" for i in range(1, 14)]
+    yield (
+        (
+            "kits",
+            "每行依次是编号、预算和支出。按顺序逐行只输出编号、一个空格和剩余预算。不要标题。\n"
+            + "\n".join(values),
+            False,
+        ),
+        "\n".join(f"kit-{i:02d} {25 + 2 * i}" for i in range(1, 14)),
+    )
+    yield (
+        (
+            "tracker",
+            "Implement a Python class called EventTracker. Maintain a count of events per string key, allowing at most 67 distinct keys by default, raising OverflowError if adding a new key would exceed this limit. Include add, discard, count, reset and __len__. Write four unittest test methods, with at least one testing overflow. Only return complete Python source.",
+            False,
+        ),
+        ("EventTracker", 67, ("add", "discard", "count", "reset", "__len__")),
+    )
+    rows = document(428)
+    yield (
+        (
+            "archive",
+            "下面是仓库验收记录。\n"
+            + "\n".join(rows)
+            + "\n原样摘录仓位 0384、0113 和 0267。严格按所问顺序输出三行，不加说明。",
+            False,
+        ),
+        "\n".join(rows[i - 1] for i in (384, 113, 267)),
+    )
+
+
+def sparse_jobs():
+    """Two dense controls and sparse copy, generation and long-input probes."""
+    yield (
+        ("small_sum", "计算 313 加 254 再减 125。只输出一个整数。", False),
+        64,
+        ["442"],
+    )
+    task, expected = cold_document(70)
+    yield task, 192, expected
+    for n in (88, 255, 432):
+        rows = document(n)
+        selected = random.Random(92041 + n).sample(range(1, n + 1), 12)
+        query = "，".join(f"{i:04d}" for i in selected)
+        prompt = (
+            "这是配件验收台账。\n"
+            + "\n".join(rows)
+            + "\n请按以下仓位编号的给定顺序逐字抄录对应的完整记录。每条一行，不加说明或标题。\n"
+            + query
+        )
+        yield (f"pick{n}", prompt, False), 512, [rows[i - 1] for i in selected]
+    data = document(390)
+    yield longjob(390), 192, [data[i - 1] for i in (17, 195, 381)]
+    for n in (1200, 2400):
+        task, expected = cold_document(n)
+        yield task, 192, expected
